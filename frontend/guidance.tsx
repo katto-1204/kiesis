@@ -235,7 +235,7 @@ export function Ask({ state, files, open, go, upload, startJob, context = 'Ask K
         <div className="two-col"><label className="field">Answer mode<select value={provider} onChange={event => { setProvider(event.target.value); setConsent(false) }}>
           <option value="offline">Offline evidence and guidance</option><option value="ollama" disabled={!providers.data?.ollama}>Ollama local model</option>
           <option value="openai" disabled={!providers.data?.openai}>OpenAI-compatible</option><option value="gemini" disabled={!providers.data?.gemini}>Gemini</option>
-        </select></label><label className="field">Reference an imported file<select value={attachment} onChange={event => setAttachment(event.target.value)}>
+        </select></label><label className="field assistant-attachment">Reference an imported file<select value={attachment} onChange={event => setAttachment(event.target.value)}>
           <option value="">No attachment</option>{files.filter(file => file.extracted && (file.role !== 'dataset' || file.active)).map(file => <option key={file.id} value={file.id}>{file.name}</option>)}
         </select></label></div>
         {!attachment && <p className="small muted">No file selected. You can still ask about this screen or project evidence; select an imported file to ask about its contents.</p>}

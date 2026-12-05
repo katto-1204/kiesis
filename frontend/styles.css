@@ -275,6 +275,7 @@ textarea { width: 100%; resize: vertical; min-height: 84px; }
 .assistant-dialog-content { min-height: 0; overflow-y: auto; display: grid; align-content: start; gap: .8rem; padding: 0 .15rem .2rem; }
 .assistant-context { background: var(--wash); border-radius: 7px; padding: .62rem .72rem; color: var(--muted); font-size: .78rem; }
 .assistant-context strong { color: var(--ink); }
+.assistant-attachment { grid-template-columns: minmax(0, 1fr); }
 .assistant-source { display: grid; gap: .35rem; min-width: 0; padding: .58rem .68rem; border: 1px solid var(--border); border-radius: 8px; }
 .assistant-source p { overflow-wrap: anywhere; }
 .assistant-source blockquote { margin: 0; overflow-wrap: anywhere; }

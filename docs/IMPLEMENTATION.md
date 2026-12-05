@@ -59,3 +59,5 @@ The production build and Edge workflow passed. Live verification from the select
 Overview puts the current task, its evidence, and research readiness first. Study records, priority findings, and expandable project details sit below. Roadmap uses the same next task and shows all eight phases in one map with verified counts and readiness per phase. The phase view, checklist, and ready-task list open the relevant task. The dependency view links directly to the required tasks. Parallel work and waiting-for-evidence actions are available beside the current task.
 
 The production build, Edge workflow, and backend roadmap test passed. Live browser checks confirmed the shared plate-reconciliation task, all eight phases, navigation from the statistics task to its dataset prerequisite, and the literature review shortcut. Both pages fit at 768, 360, and 320 px.
+
+Removed decorative overlines across KIESIS. Phase names now sit with their task headings and analysis status sits beside the Statistics guide button. The production build and Edge workflow passed. Live desktop and 320 px checks covered all routes and Help, including the attachment dropdown.
