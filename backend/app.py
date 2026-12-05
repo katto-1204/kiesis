@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 import httpx
 
-from .assistant import availability, gemini_http_error, local_answer, semantic
+from .assistant import availability, gemini_http_error, is_screen_question, local_answer, screen_explanation, semantic
 from .audit import audit_workspace
 from .backup import MAX_BACKUP, backup, restore
 from .decisions import DecisionRequest, record
@@ -388,9 +388,13 @@ def create_app(directory=None, workspace=ROOT, analyze=None):
         if len(question) < 3:
             raise problem("Enter a question before asking KIESIS.")
         data = state()
-        with store.open() as connection:
-            retrieved = jobs.search(connection, question)
-        if request.attachment:
+        screen_question = not request.attachment and is_screen_question(question)
+        if screen_question:
+            retrieved = []
+        else:
+            with store.open() as connection:
+                retrieved = jobs.search(connection, question)
+        if request.attachment and not screen_question:
             file = source(request.attachment)
             if file["role"] == "dataset" and not file["active"]:
                 raise problem("Choose the workbook currently used for analysis.")
@@ -400,11 +404,16 @@ def create_app(directory=None, workspace=ROOT, analyze=None):
                           "text": row["text"][:800] + (" …" if len(row["text"]) > 800 else "")}
                          for row in file["extraction"]["passages"][:4]] + retrieved
         proposals, task = [], None
-        if request.provider == "offline":
+        response_provider = request.provider
+        if screen_question:
+            answer, sources, task = screen_explanation(request.context), [], None
+            response_provider = "screen-guide"
+        elif request.provider == "offline":
             answer, sources, task = local_answer(question, data["snapshot"], retrieved, request.context)
         else:
             try:
-                answer, sources, proposals = semantic(request.provider, question, retrieved, request.consent, request.context)
+                answer, sources, proposals = semantic(request.provider, question, retrieved, request.consent,
+                                                      request.context, bool(request.attachment))
             except ValueError as exc:
                 raise problem(str(exc)) from exc
             except httpx.HTTPStatusError as exc:
@@ -421,7 +430,7 @@ def create_app(directory=None, workspace=ROOT, analyze=None):
                            f"{request.provider.title()} returned an unexpected response.")
                 raise problem(message, 502) from exc
         output = {"id": uid(), "created": now(), "question": question, "answer": answer, "sources": sources,
-                  "task": task, "proposals": proposals, "provider": request.provider, "context": request.context,
+                  "task": task, "proposals": proposals, "provider": response_provider, "context": request.context,
                   "audit": data["audit"], "stale": data["stale"]}
         with store.lock, store.open() as connection:
             row = connection.execute("SELECT value FROM settings WHERE key='assistant_history'").fetchone()

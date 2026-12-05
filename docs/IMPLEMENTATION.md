@@ -6,8 +6,8 @@ The development roadmap tracks engineering verification. The eight research phas
 | --- | --- | --- | --- |
 | Foundation | Source inventory | Six originals, one historical report, clickable sources, retry and restart | Import, SSE, file version, and restart tests passed. Frontend compiled. |
 | Audits and laboratory QC | Foundation | Actual sample and plate joins, manuscript findings, reconciliation and screening | Source audit acceptance passed, including 256 unique plates and 22 of 26 screening flags. |
-| Datasets and statistics | Audits and QC | Source-linked arithmetic, reference statistics, correction and invalidation | Reference t/p values matched. The correction test changed the derived dataset and preserved source counts. |
-| Guided revision and research assistance | Findings and dataset capabilities | Working tasks, evidence, recheck, offline answers, opt-in integrations | Revised-source, roadmap dependency, and offline source-citation test passed. |
+| Datasets and statistics | Audits and QC | Source-linked arithmetic, reference statistics, correction and invalidation | Verified eight TPC pairs and seven complete presumptive coliform pairs with an independent calculation from the selected workbook. Paired t values, raw and Holm-adjusted p-values, and intervals matched. Scientific approval is pending. |
+| Guided revision and research assistance | Findings and dataset capabilities | Working tasks, evidence, recheck, offline answers, opt-in integrations | The welcome page opens the existing workspace routes. The roadmap exposes all eight research phases with live verified counts and their tasks. |
 | Reports and defense | Current findings and analysis | Traceable exports, review material, final readiness gates | Export tests reopened DOCX, PDF and XLSX and verified CSV, PNG and SVG. Final defense export was blocked as intended. |
 | Verification and release | All feature phases | Fresh launch, backup/restore, end-to-end workflow, offline and responsive tests | Build, backend suite, and serial Edge workflow pass. The restarted server reports Gemini available, and the live Ask KIESIS dropdown enables it. |
 
@@ -35,3 +35,27 @@ The selected workbook independently reproduced 16 meat samples, eight matched st
 The evidence viewer opens rendered PDF pages and a formatted Word preview. It shows workbook evidence in a read-only worksheet grid and highlights the cited cell. The roadmap shows an interactive path to defense with a separate list of tasks that can proceed in parallel.
 
 Help is available from the top bar. It opens tips for the current screen, a six-step guided tour, or Ask KIESIS. The browser workflow verifies Back, Escape, replay, focus on the question box, and loading messages during real requests. The tour spotlight was also checked at desktop and 360px widths with both motion preferences.
+
+## Statistical workbench
+
+The welcome page links directly to the manuscript, dataset, statistics, and roadmap. Statistics opens with the workbook and approval status, the paired sample count, and a morning-to-afternoon plot with a selectable stall. The output menu opens the interval plot, paired test tables, Q–Q and difference plots, exploratory correlation, figures, and saved analyses. The reading guide explains pairing, p-values, uncertainty, and the checks needed for the final thesis.
+
+The selected workbook produced a mean afternoon-minus-morning change of +0.823 log₁₀ CFU/g for total plate count (8 pairs, 95% interval 0.156–1.490) and +1.375 for presumptive coliform count (7 pairs, 95% interval 0.236–2.513). Both Holm-adjusted p-values were 0.044824 under the current plan. These runs are provisional. Several stalls share sampling dates, the samples are small, and Stall 4 afternoon presumptive coliform is above range. Lab records, counting rules, and scientific approvals still determine what the final thesis can report.
+
+The live roadmap has one verified task of 32. Laboratory validation is the next phase with actionable work. Reconcile the 256 recorded sample plates with the reported total before laboratory and dataset approval. Research scope, literature review, and field record checks can proceed in parallel.
+
+The Word preview keeps section links inside the document frame, with annotation counts beside manuscript headings. It matches split paragraphs across page breaks while keeping page headers and footers out of passage matching. Choosing the original view removes the marks and section sidebar and restores the document's full preview width; the source download remains unchanged.
+
+Verification passed for the production build, all 14 backend tests, and the Edge end-to-end workflow. Live browser checks covered the landing page, Statistics, and Roadmap at 360 px, plus the Statistics guide and plots at 320 px in dark mode. The local server is running on port 8765.
+
+## Dataset workbench
+
+The Dataset overview shows the selected workbook, sample and pair totals, a filterable chart of plate readings, and the route from raw readings to analysis. The table views provide status filters, result counts, and source-cell links. The worksheet list shows names above their cell and formula counts on narrow screens.
+
+The production build and Edge workflow passed. Live verification from the selected workbook confirmed that the TNTC chart category opens 40 of 256 plate records, the above-range CFU filter finds one result, and its evidence opens Raw Counts cell H118. All nine views fit a 360 px screen. The worksheet list, keyboard navigation, and workbook import modal also passed at 320 px.
+
+## Overview and research roadmap
+
+Overview puts the current task, its evidence, and research readiness first. Study records, priority findings, and expandable project details sit below. Roadmap uses the same next task and shows all eight phases in one map with verified counts and readiness per phase. The phase view, checklist, and ready-task list open the relevant task. The dependency view links directly to the required tasks. Parallel work and waiting-for-evidence actions are available beside the current task.
+
+The production build, Edge workflow, and backend roadmap test passed. Live browser checks confirmed the shared plate-reconciliation task, all eight phases, navigation from the statistics task to its dataset prerequisite, and the literature review shortcut. Both pages fit at 768, 360, and 320 px.

@@ -9,8 +9,14 @@ export const OUTCOMES: Record<Medium, string> = { PCA: 'Total plate count', MCA:
 type Point = { x: number; y: number; label: string }
 type Series = { key: number; points: Point[]; trend?: 'up' | 'down' | 'level' }
 
-const between = (minimum: number, maximum: number, n: number) =>
-  Array.from({ length: n + 1 }, (_, index) => minimum + (maximum - minimum) * index / n)
+function axisTicks(minimum: number, maximum: number, sections = 4) {
+  const interval = (maximum - minimum) / sections
+  const scale = 10 ** Math.floor(Math.log10(interval))
+  const step = ([1, 2, 2.5, 5, 10].find(size => size >= interval / scale) ?? 10) * scale
+  const start = Math.ceil(minimum / step)
+  const end = Math.floor(maximum / step)
+  return Array.from({ length: end - start + 1 }, (_, index) => Number(((start + index) * step).toPrecision(10)))
+}
 
 function bounds(values: number[], includeZero = false): [number, number] {
   const smallest = Math.min(...values, ...(includeZero ? [0] : []))
@@ -60,10 +66,31 @@ function referenceLine(points: Point[]) {
 }
 
 const captions: Record<PlotKind, string> = {
-  paired: 'Each line connects two samples from the same stall. An upward line means the afternoon estimate was higher.',
-  qq: 'The points show the observed differences. A roughly straight pattern is consistent with a normal distribution.',
-  difference: 'Each dot is one stall. Values above zero mean the afternoon estimate was higher.',
-  spearman: 'Each dot is one stall. The load is the average of its two log-scale estimates.',
+  paired: 'Select a stall to see its exact values. The chart shows stalls with a usable estimate in both periods.',
+  qq: 'Look for dots that roughly follow the dashed line. Bends and isolated dots are worth checking.',
+  difference: 'Dots above the dashed line show a higher afternoon estimate. Dots below it show a lower one.',
+  spearman: 'An upward pattern means stalls with higher sanitary scores tended to have higher measured loads. A downward pattern means the reverse.',
+}
+
+const chartTitles: Record<PlotKind, string> = {
+  paired: 'Morning and afternoon, paired by stall',
+  qq: 'Check the distribution of paired differences',
+  difference: 'Change from morning to afternoon by stall',
+  spearman: 'Sanitary score and bacterial load',
+}
+
+function DirectionLegend({ series }: { series: Series[] }) {
+  const directions = [
+    { key: 'up', label: 'Afternoon higher' },
+    { key: 'down', label: 'Afternoon lower' },
+    { key: 'level', label: 'No difference' },
+  ] as const
+  return <div className="stat-direction-legend" role="group" aria-label="Direction of paired changes">
+    {directions.map(({ key, label }) => <span className="stat-direction-item" key={key}>
+      <span className="stat-direction-mark" data-trend={key} aria-hidden />
+      {label} ({series.filter(entry => entry.trend === key).length})
+    </span>)}
+  </div>
 }
 
 export function ResearchPlot({ stats, medium, kind }: { stats: StatisticsResult; medium: Medium; kind: PlotKind }) {
@@ -80,25 +107,41 @@ export function ResearchPlot({ stats, medium, kind }: { stats: StatisticsResult;
   const fit = kind === 'qq' ? referenceLine(points) : null
   const from = points[0].x, to = points[points.length - 1].x
   const uniqueX = [...new Set(points.map(point => point.x))].sort((a, b) => a - b)
-  const ticks = kind === 'qq' ? between(Math.ceil(minX), Math.floor(maxX), 2) : uniqueX
-  const axis = kind === 'qq' ? 'Expected normal quantile' : kind === 'spearman' ? 'Sanitation score' : kind === 'paired' ? '' : 'Stall'
-  const vertical = kind === 'qq' || kind === 'difference' ? 'Afternoon − morning (log₁₀ CFU/g)' : 'Bacterial load (log₁₀ CFU/g)'
+  const ticks = kind === 'qq' || uniqueX.length > 10 ? axisTicks(minX, maxX) : uniqueX
+  const axis = kind === 'qq' ? 'Expected normal quantile' : kind === 'spearman' ? 'Sanitary score' : kind === 'paired' ? 'Selling period' : 'Stall'
+  const vertical = kind === 'qq' ? 'Observed paired difference (log₁₀ CFU/g)'
+    : kind === 'difference' ? 'Afternoon − morning (log₁₀ CFU/g)'
+      : kind === 'spearman' ? 'Average bacterial load (log₁₀ CFU/g)' : 'Bacterial load (log₁₀ CFU/g)'
+  const n = kind === 'spearman' ? stats.spearman[medium].n : stats.paired[medium].n
+  const countLabel = kind === 'qq'
+    ? n === 1 ? 'paired difference' : 'paired differences'
+    : n === 1 ? 'stall' : 'stalls'
+  const countDescription = kind === 'qq' ? 'Each dot is one paired difference.'
+    : kind === 'spearman' ? 'Each dot is one stall.'
+      : kind === 'paired' ? 'Each line joins that stall’s morning and afternoon values.'
+        : 'Each dot is one stall’s afternoon-minus-morning change.'
+  const valueTicks = axisTicks(minY, maxY)
   return <figure className="stat-figure">
-    <div className="stat-figure-top"><span className="small muted">{vertical}</span>
-      {paired && <label className="small actions">Highlight stall<select value={selected?.key || 0} onChange={event => setSelection(Number(event.target.value))}>
-        <option value={0}>All stalls</option>{series.map(entry => <option key={entry.key} value={entry.key}>Stall {entry.key}</option>)}
-      </select></label>}
-    </div>
-    <svg viewBox="0 0 360 213" className="stat-plot" role="img" aria-label={OUTCOMES[medium] + ' · ' + (
-      paired ? 'Morning and afternoon by stall' : kind === 'qq' ? 'Normal Q–Q plot' : kind === 'difference' ? 'Difference by stall' : 'Sanitation and bacterial load')}>
-      {between(minY, maxY, 4).map(tick => <g key={tick}>
+    <header className="stat-chart-heading">
+      <h3>{chartTitles[kind]}</h3>
+      <p className="small muted">{n} {countLabel} shown · {countDescription}</p>
+      {(kind === 'paired' || kind === 'difference') && <DirectionLegend series={series} />}
+    </header>
+    <div className="stat-plot-frame">
+      <div className="stat-figure-top"><span className="small muted">{vertical}</span>
+        {paired && <label className="small actions">Highlight stall<select value={selected?.key || 0} onChange={event => setSelection(Number(event.target.value))}>
+          <option value={0}>All stalls</option>{series.map(entry => <option key={entry.key} value={entry.key}>Stall {entry.key}</option>)}
+        </select></label>}
+      </div>
+      <svg viewBox="0 16 360 197" className="stat-plot" role="img" aria-label={chartTitles[kind] + ' · ' + OUTCOMES[medium] + ' · ' + n + ' ' + countLabel}>
+      {valueTicks.map(tick => <g key={tick}>
         <line x1={47} x2={334} y1={y(tick)} y2={y(tick)} className="stat-grid-line" />
-        <text x={41} y={y(tick) + 4} textAnchor="end">{tick.toFixed(1)}</text>
+        <text x={41} y={y(tick) + 3} textAnchor="end">{display(tick)}</text>
       </g>)}
       <path d="M47 26 V172 H334" className="stat-axis" />
       {kind === 'difference' && <line x1={47} x2={334} y1={y(0)} y2={y(0)} className="stat-reference" />}
       {fit && <line x1={x(from)} y1={y(fit(from))} x2={x(to)} y2={y(fit(to))} className="stat-reference" />}
-      {series.map(entry => <g key={entry.key} data-trend={entry.trend || 'level'}
+      {series.map(entry => <g key={entry.key} data-trend={entry.trend || 'neutral'}
         className={selected && selected !== entry ? 'stat-series subdued' : 'stat-series'} data-highlighted={selected === entry}>
         {paired && <line x1={x(0)} y1={y(entry.points[0].y)} x2={x(1)} y2={y(entry.points[1].y)}>
           <title>{'Stall ' + entry.key + ' · ' + entry.points[0].y.toFixed(2) + ' to ' + entry.points[1].y.toFixed(2)}</title>
@@ -107,12 +150,13 @@ export function ResearchPlot({ stats, medium, kind }: { stats: StatisticsResult;
           <title>{point.label}</title>
         </circle>)}
       </g>)}
-      {ticks.map(tick => <text key={tick} x={x(tick)} y={190} textAnchor="middle">{paired ? tick === 0 ? 'Morning' : 'Afternoon' : display(tick)}</text>)}
+      {ticks.map(tick => <text key={tick} className={paired ? 'stat-period-label' : undefined} x={x(tick)} y={190} textAnchor="middle">{paired ? tick === 0 ? 'Morning' : 'Afternoon' : display(tick)}</text>)}
       {axis && <text x={189} y={207} textAnchor="middle">{axis}</text>}
-    </svg>
+      </svg>
+    </div>
     <figcaption className="small muted">{captions[kind]}</figcaption>
-    {paired && selected && <p className="small" aria-live="polite">{'Stall ' + selected.key + ' · ' +
-      selected.points[0].y.toFixed(2) + ' morning, ' + selected.points[1].y.toFixed(2) + ' afternoon (log₁₀ CFU/g).'}</p>}
+    {paired && <div aria-live="polite">{selected && <p className="small stat-stall-result">{'Stall ' + selected.key + ' · ' +
+      selected.points[0].y.toFixed(2) + ' morning → ' + selected.points[1].y.toFixed(2) + ' afternoon (log₁₀ CFU/g).'}</p>}</div>}
   </figure>
 }
 
@@ -121,16 +165,21 @@ export function ConfidencePlot({ comparison, level }: { comparison: Comparison; 
   if (mean === null || low === null || high === null) return <p className="small muted">The confidence interval could not be estimated for these pairs.</p>
   const [min, max] = bounds([low, high], true)
   const x = (value: number) => 32 + (value - min) / (max - min) * 295
+  const ends = [...new Set([low, high])]
+  const crossesZero = low <= 0 && high >= 0
   return <figure className="stat-figure confidence-figure">
-    <svg viewBox="0 0 360 118" className="stat-plot" role="img" aria-label={level + '% confidence interval from ' + low.toFixed(2) + ' to ' + high.toFixed(2)}>
-      <line x1={x(0)} x2={x(0)} y1={21} y2={78} className="stat-reference" />
-      <line x1={x(low)} x2={x(high)} y1={50} y2={50} className="interval-mark" />
-      {[low, high].map(value => <line key={value} x1={x(value)} x2={x(value)} y1={42} y2={58} className="interval-mark" />)}
-      <circle cx={x(mean)} cy={50} r={5.5} className="interval-point" />
-      {[low, high].map(value => <text key={value} x={x(value)} y={36} textAnchor="middle">{value.toFixed(2)}</text>)}
-      <text x={x(0)} y={94} textAnchor="middle">0 · No change</text>
-      <text x={180} y={113} textAnchor="middle">Mean change in log₁₀ CFU/g</text>
-    </svg>
-    <figcaption className="small muted">The dot is the estimated average change. The line shows its {level}% confidence interval under the paired t-test assumptions.</figcaption>
+    <h3>Average afternoon-minus-morning change</h3>
+    <p className="small muted">Estimate: {mean.toFixed(2)} log₁₀ CFU/g · {level}% confidence interval: {low.toFixed(2)} to {high.toFixed(2)}.</p>
+    <div className="stat-plot-frame"><svg viewBox="0 0 360 94" className="stat-plot" role="img" aria-label={level + '% confidence interval from ' + low.toFixed(2) + ' to ' + high.toFixed(2)}>
+      <rect x={32} y={24} width={x(0) - 32} height={40} className="interval-negative" />
+      <rect x={x(0)} y={24} width={327 - x(0)} height={40} className="interval-positive" />
+      <line x1={x(0)} x2={x(0)} y1={18} y2={69} className="stat-reference" />
+      <line x1={x(low)} x2={x(high)} y1={45} y2={45} className="interval-mark" />
+      {ends.map(value => <line key={value} x1={x(value)} x2={x(value)} y1={38} y2={52} className="interval-mark" />)}
+      <circle cx={x(mean)} cy={45} r={5.5} className="interval-point" />
+      {x(high) - x(low) > 42 && ends.map(value => <text key={value} x={x(value)} y={17} textAnchor="middle">{value.toFixed(2)}</text>)}
+      <text x={x(0)} y={85} textAnchor="middle">0 · No change</text>
+    </svg></div>
+    <figcaption className="small muted">The dot is the estimate. The line is its {level}% confidence interval, which {crossesZero ? 'includes zero' : 'lies entirely ' + (low > 0 ? 'above' : 'below') + ' zero'} under the paired t-test assumptions.</figcaption>
   </figure>
 }

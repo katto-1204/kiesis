@@ -63,6 +63,29 @@ def test_assistant_exposes_gemini_http_error(tmp_path, monkeypatch):
     assert "Gemini rejected the API key" in response.json()["detail"]
 
 
+def test_statistics_screen_question_without_attachment_uses_builtin_guide(tmp_path, monkeypatch):
+    import backend.app
+
+    def reject_semantic(*_args):
+        raise AssertionError("A UI-only explanation should not call an AI provider.")
+
+    monkeypatch.setattr(backend.app, "semantic", reject_semantic)
+    with client(tmp_path) as api:
+        api.get("/")
+        response = api.post("/api/assistant/ask", json={
+            "question": "Explain the Statistics screen",
+            "context": "Statistics",
+            "provider": "gemini",
+        })
+
+    assert response.status_code == 200
+    result = response.json()
+    assert result["provider"] == "screen-guide"
+    assert not result["sources"]
+    assert "each line joins one stall's morning and afternoon values" in result["answer"]
+    assert "No attachment is selected" in result["answer"]
+
+
 def test_semantic_prompt_uses_screen_context_and_requires_grounded_direct_answers(monkeypatch):
     from backend import assistant
 
@@ -107,6 +130,9 @@ def test_semantic_prompt_uses_screen_context_and_requires_grounded_direct_answer
     assert "Answer the user's exact question first" in system_prompt
     assert "Never invent sample counts" in system_prompt
     assert "Return proposals only when the user explicitly asks" in system_prompt
+    user_prompt = json.loads(captured["messages"][1]["content"])
+    assert user_prompt["screen_help"].startswith("Statistics compares morning and afternoon")
+    assert user_prompt["attachment_selected"] is False
 
 
 def client(directory):

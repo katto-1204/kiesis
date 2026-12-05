@@ -16,8 +16,12 @@ def test_reference_statistics_and_correction(tmp_path):
         assert original["status"] == "Provisional"
         assert original["paired"]["PCA"]["t"] == approx(2.918, abs=0.001)
         assert original["paired"]["PCA"]["p"] == approx(0.0224, abs=0.0001)
+        assert original["paired"]["PCA"]["ci_low"] == approx(0.155973, abs=0.00001)
+        assert original["paired"]["PCA"]["ci_high"] == approx(1.489585, abs=0.00001)
+        assert original["paired"]["PCA"]["holm_p"] == approx(0.044824, abs=0.00001)
         assert original["paired"]["MCA"]["t"] == approx(2.955, abs=0.001)
         assert original["paired"]["MCA"]["p"] == approx(0.0255, abs=0.0001)
+        assert original["paired"]["MCA"]["holm_p"] == approx(0.044824, abs=0.00001)
         assert original["paired"]["MCA"]["excluded"] == [{"stall": 4, "reason": "PM: Above range"}]
         assert api.post("/api/statistics/run?final=true").status_code == 409
         document = Document()

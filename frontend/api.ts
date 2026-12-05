@@ -65,6 +65,21 @@ export interface Passage {
   page?: number
 }
 
+export interface PassageAnnotation {
+  locator: string
+  text: string
+  section: string
+  rows?: string[][]
+  title: string
+  severity: string
+  action: string
+}
+
+export interface DocumentSection {
+  locator: string
+  title: string
+}
+
 export interface SheetCell {
   address: string
   row: number

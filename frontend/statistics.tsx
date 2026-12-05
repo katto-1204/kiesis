@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowRight, CircleHelp, Link2 } from 'lucide-react'
+import { ArrowRight, CircleHelp, Link2, ShieldCheck } from 'lucide-react'
 import { api, display, post, type Evidence } from './api'
 import type { Comparison, StatisticsResult } from './domain'
 import { ApprovalDialog, type Approval } from './approval'
@@ -13,7 +13,8 @@ const GUIDE_SECTIONS = ['Pairs', 'Read the numbers', 'Check reliability'] as con
 const decimal = (number: number | null, digits = 2) => number === null ? '—' : number.toFixed(digits)
 const pValue = (number: number | null) => number === null ? '—' : number < 0.0001 ? '<0.0001' : number.toFixed(4)
 const signed = (number: number | null) => number !== null && number > 0 ? '+' + decimal(number) : decimal(number)
-const confidence = (stats: StatisticsResult) => typeof stats.plan.alpha === 'number' ? Math.round((1 - stats.plan.alpha) * 100) : 95
+const confidence = (stats: StatisticsResult) => typeof stats.plan.alpha === 'number'
+  ? Number(((1 - stats.plan.alpha) * 100).toFixed(2)) : 95
 
 export function Statistics({ state, files, startJob, go, open }: Screens) {
   const [tab, setTab] = useState<(typeof SECTIONS)[number]>('Readiness')
@@ -35,10 +36,14 @@ export function Statistics({ state, files, startJob, go, open }: Screens) {
   if (!stats) return <Heading title="Statistics">Import the selected workbook to calculate preliminary results.</Heading>
   const comparison = stats.paired[medium]
   const preliminary = state.stale || stats.status !== 'Approved'
+  const source = files.find(file => file.active && file.role === 'dataset')
   return <>
     <div className="stat-page-header">
       <Heading title="Statistics">Compare morning and afternoon samples from the same stall.</Heading>
-      <button className="btn" onClick={() => setGuide(true)}><CircleHelp size={17} /> How to read these results</button>
+      <div className="actions">
+        <Tag text={state.stale ? 'Previous results' : preliminary ? 'Preliminary results' : 'Approved results'} tone={preliminary ? 'warn' : 'good'} />
+        <button className="btn" onClick={() => setGuide(true)}><CircleHelp size={17} /> How to read these results</button>
+      </div>
     </div>
     {error && <Notice tone="danger">{error}</Notice>}
     <div className="stat-workbench">
@@ -54,15 +59,15 @@ export function Statistics({ state, files, startJob, go, open }: Screens) {
         </nav>
       </aside>
       <div className="stat-output stack">
-        <div className="stat-output-heading">
-          <span className="eyebrow">{OUTCOMES[medium]}</span>
-          <Tag text={state.stale ? 'Previous results' : preliminary ? 'Preliminary results' : 'Approved results'} tone={preliminary ? 'warn' : 'good'} />
-        </div>
         {tab === 'Readiness' && <>
-          <Panel title="What the data can tell you" className="stack" tour="statistics-readiness">
-            <p>The workbook contains {stats.samples.length} meat samples. {stats.paired.PCA.n} stalls have both morning and afternoon estimates for total plate count. {stats.paired.MCA.n} have both estimates for presumptive coliform count.</p>
-            {preliminary && <Notice tone="warn">{state.stale ? 'The files have changed. Wait for the new check before interpreting these results.' :
-              'KIESIS calculated these results from the current workbook. Lab records, counting rules, and the analysis plan need review before the results can support the final thesis.'}</Notice>}
+          <Panel className="stack stat-first-read" tour="statistics-readiness">
+            <div className="stat-first-heading"><strong className="stat-readiness-icon"><ShieldCheck size={21} aria-hidden /></strong>
+              <div><h2>What the data can tell you</h2><p>{state.stale ? 'The files have changed. Wait for the new check before interpreting these results.' :
+                preliminary ? 'Lab records, counting rules, and the analysis plan need review before using these results in the final thesis.' :
+                  'The laboratory, dataset, and statistical plan have documented approval.'}</p></div>
+            </div>
+            <p className="small muted">The workbook contains {stats.samples.length} meat samples. {stats.paired.PCA.n} stalls have both morning and afternoon estimates for total plate count. {stats.paired.MCA.n} have both estimates for presumptive coliform count.</p>
+            {source && !state.stale && <p className="small muted stat-source">Analysis workbook <button className="btn text" onClick={() => open({ file: source.id, locator: '' })}>{source.name}</button></p>}
             <details className="small muted"><summary>Check approval status</summary><ul className="list-disc pl-5 mt-2">
               <li>Laboratory results {stats.lab_approved ? 'approved' : 'awaiting review'}</li>
               <li>Dataset {stats.data_approved ? 'approved' : 'awaiting approval'}</li>
@@ -73,9 +78,12 @@ export function Statistics({ state, files, startJob, go, open }: Screens) {
               <button className="btn" onClick={() => setApproval({ kind: 'analysis_plan', target: 'paired', title: 'Approve analysis plan' })}>Review statistical methods</button>
               {!preliminary && <button className="btn" onClick={() => void run(true)}>Run final analysis</button>}</div>
           </Panel>
-          <Panel title="Morning and afternoon by stall" className="stack">
+          <Panel className="stack stat-chart-panel">
+            <Summary comparison={comparison} />
+            <p className="small muted">Average change is afternoon minus morning. Positive values mean the afternoon estimate was higher on average.</p>
             <ResearchPlot key={medium} stats={stats} medium={medium} kind="paired" />
-            <div><button className="btn text" onClick={() => setTab('Paired comparisons')}>See the paired test and confidence interval <ArrowRight size={15} /></button></div>
+            <div className="actions"><button className="btn" onClick={() => setTab('Paired comparisons')}>Read the result <ArrowRight size={15} /></button>
+              <button className="btn text" onClick={() => setTab('Assumptions')}>Check the assumptions <ArrowRight size={15} /></button></div>
           </Panel>
           {comparison.excluded.length > 0 && <Exclusions comparison={comparison} stats={stats} medium={medium} open={open} />}
         </>}
@@ -135,11 +143,8 @@ function PairedOutput({ stats, medium, open }: { stats: StatisticsResult; medium
   return <>
     <Panel title="Morning compared with afternoon" className="stack">
       <p>{direction}</p>
-      <div className="stat-summary">
-        <div><strong>{result.n}</strong><span>Complete stall pairs</span></div>
-        <div><strong>{signed(result.mean_difference)}</strong><span>Mean change (log₁₀ CFU/g)</span></div>
-        <div><strong>{pValue(result.p)}</strong><span>Raw p-value</span></div>
-      </div>
+      <p className="small muted">Only stalls with usable estimates in both periods are included. Plate replicates are not counted as separate stalls.</p>
+      <Summary comparison={result} />
       <ResearchPlot key={medium} stats={stats} medium={medium} kind="paired" />
     </Panel>
     <Panel title="Estimate and uncertainty" className="stack">
@@ -164,6 +169,14 @@ function PairedOutput({ stats, medium, open }: { stats: StatisticsResult; medium
       return ['Stall ' + row.stall, decimal(row.morning), decimal(row.afternoon), signed(row.change), <EvidenceLinks items={evidence} open={open} />]
     })} /></Panel>
   </>
+}
+
+function Summary({ comparison }: { comparison: Comparison }) {
+  return <dl className="stat-summary">
+    <div><dt>Complete stall pairs</dt><dd>{comparison.n}</dd></div>
+    <div><dt>Average change</dt><dd>{signed(comparison.mean_difference)} <small>log₁₀ CFU/g</small></dd></div>
+    <div><dt>Raw p-value</dt><dd>{pValue(comparison.p)}</dd></div>
+  </dl>
 }
 
 function Assumptions({ stats, medium }: { stats: StatisticsResult; medium: Medium }) {

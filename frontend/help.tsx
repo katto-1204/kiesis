@@ -8,7 +8,7 @@ export const TOUR_STEPS = [
     text: 'Start with the highlighted task on Overview. Continue task explains what needs checking. View evidence opens the source behind it.',
     beforeFiles: 'Use Get started to bring in your thesis files. Once KIESIS checks them, Overview highlights the first task to work on.' },
   { page: 'Roadmap', anchor: 'roadmap-path', title: 'Follow the path to defense',
-    text: 'Select a step to see its tasks. If one step is waiting, Work you can do in parallel lists tasks you can start now.',
+    text: 'Select a phase to see its tasks. Open Dependencies to see what needs to happen first. Work you can do in parallel lists other tasks you can start.',
     beforeFiles: 'Once KIESIS checks your files, this screen shows your path to defense and tasks you can work on in parallel.' },
   { page: 'Manuscript', anchor: 'manuscript-tabs', title: 'Read the draft and findings',
     text: 'Read the draft in Document. Open Findings to see what to revise and follow a source link to the cited passage.',
@@ -31,7 +31,6 @@ export function HelpDialog({ page, ready, loading, onClose, onTour, onAsk }: {
   const played = localStorage.getItem('kiesis-tour-completed') === 'yes'
   return <Modal title="How can we help?" onClose={onClose} className="help-dialog">
     <div className="help-tip">
-      <span className="eyebrow">{page}</span>
       {loading ? <LoadingState label="Loading tips for this screen…" compact /> :
         <p>{here ? (ready ? here.text : here.beforeFiles) : 'Open Files to see which workbook is used for analysis. Use Evidence to add lab records or supporting documents.'}</p>}
     </div>

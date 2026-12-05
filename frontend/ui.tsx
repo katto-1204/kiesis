@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties, type R
 import { AlertTriangle, Check, ChevronLeft, ChevronRight, Circle, Clock, Download, ExternalLink, LoaderCircle, X } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { flexRender, getCoreRowModel, useReactTable, type ColumnDef, type VisibilityState } from '@tanstack/react-table'
-import { api, type Evidence, type ExtractedSource } from './api'
+import { api, type Evidence, type ExtractedSource, type PassageAnnotation } from './api'
 import WorksheetView from './worksheet-view'
 
 export type OpenEvidence = (item: Evidence) => void
@@ -11,8 +11,8 @@ export function Panel({ title, children, className = '', tour }: { title?: strin
   return <section className={'panel ' + className} data-tour-anchor={tour}>{title && <header className="panel-head"><h2>{title}</h2></header>}{children}</section>
 }
 
-export function Heading({ title, context, children }: { title: string; context?: string; children?: ReactNode }) {
-  return <header className="page-head">{context && <span className="eyebrow">{context}</span>}<h1>{title}</h1>{children && <p>{children}</p>}</header>
+export function Heading({ title, children }: { title: string; children?: ReactNode }) {
+  return <header className="page-head"><h1>{title}</h1>{children && <p>{children}</p>}</header>
 }
 
 export function Tag({ text, tone }: { text: string; tone?: string }) {
@@ -49,20 +49,24 @@ export function Modal({ title, onClose, children, wide = false, className = '', 
   </dialog>
 }
 
-export function Tabs<T extends string>({ values, value, onChange, tour }: { values: readonly T[]; value: T; onChange: (value: T) => void; tour?: string }) {
-  return <div className="tabs" role="tablist" data-tour-anchor={tour}>{values.map((tab, index) =>
+export function Tabs<T extends string>({ values, value, onChange, tour, className = '', renderLabel, label, orientation }: {
+  values: readonly T[]; value: T; onChange: (value: T) => void; tour?: string; className?: string
+  renderLabel?: (tab: T) => ReactNode; label?: string; orientation?: 'vertical'
+}) {
+  return <div className={'tabs ' + className} role="tablist" data-tour-anchor={tour} aria-label={label}
+    aria-orientation={orientation}>{values.map((tab, index) =>
     <button key={tab} role="tab" aria-selected={value === tab} tabIndex={value === tab ? 0 : -1} onClick={() => onChange(tab)}
       onKeyDown={event => {
         let target = index
-        if (event.key === 'ArrowRight') target = (index + 1) % values.length
-        else if (event.key === 'ArrowLeft') target = (index + values.length - 1) % values.length
+        if (event.key === 'ArrowRight' || (orientation === 'vertical' && event.key === 'ArrowDown')) target = (index + 1) % values.length
+        else if (event.key === 'ArrowLeft' || (orientation === 'vertical' && event.key === 'ArrowUp')) target = (index + values.length - 1) % values.length
         else if (event.key === 'Home') target = 0
         else if (event.key === 'End') target = values.length - 1
         else return
         event.preventDefault()
         onChange(values[target])
         event.currentTarget.parentElement?.querySelectorAll('button')[target]?.focus()
-      }}>{tab}</button>)}</div>
+      }}>{renderLabel ? renderLabel(tab) : tab}</button>)}</div>
 }
 
 export function Grid({ columns, rows, columnControl = false }: { columns: string[]; rows: ReactNode[][]; columnControl?: boolean }) {
@@ -85,6 +89,7 @@ export function Grid({ columns, rows, columnControl = false }: { columns: string
 
 const PdfView = lazy(() => import('./pdf-view'))
 const DocxView = lazy(() => import('./docx-view'))
+const NO_PASSAGE_ANNOTATIONS: PassageAnnotation[] = []
 
 export function EvidenceLinks({ items, open }: { items: Evidence[]; open: OpenEvidence }) {
   return <div className="actions">{items.filter(item => item.file).map((item, index) =>
@@ -93,7 +98,10 @@ export function EvidenceLinks({ items, open }: { items: Evidence[]; open: OpenEv
         : item.label || (item.title && item.section ? `${item.title} · ${item.section}` : item.title) || item.locator || 'Open source'}</button>)}</div>
 }
 
-export function SourceView({ source, locator }: { source: ExtractedSource; locator?: string }) {
+export function SourceView({ source, locator, annotations }: {
+  source: ExtractedSource; locator?: string; annotations?: PassageAnnotation[]
+}) {
+  const reviewMarks = annotations || NO_PASSAGE_ANNOTATIONS
   const split = locator?.startsWith('sheet:') ? locator.lastIndexOf('!') : -1
   const selectedSheet = split > 0 ? locator!.slice(6, split) : ''
   const [name, setName] = useState(selectedSheet || source.extraction?.sheets[0]?.name || '')
@@ -122,6 +130,8 @@ export function SourceView({ source, locator }: { source: ExtractedSource; locat
     </div>
     {source.error && <Notice tone="danger">{source.error}</Notice>}
     {source.extraction?.warning && <Notice tone="warn">{source.extraction.warning}</Notice>}
+    {word && reviewMarks.length > 0 && <p className="small muted">Highlights and notes appear in this preview only. The downloaded original remains unchanged.</p>}
+    {pdf && reviewMarks.length > 0 && <Notice tone="warn">This PDF preview supports page-linked annotations, but does not expose paragraph coordinates for precise boxes. Open Annotations to review the extracted passages.</Notice>}
     {chosen && <>
       <label className="field worksheet-sheet">Worksheet<select value={name} onChange={event => setName(event.target.value)}>{sheets.map(sheet => <option key={sheet.name}>{sheet.name}</option>)}</select></label>
       <WorksheetView key={chosen.name} sheet={chosen} locator={name === selectedSheet ? locator?.slice(split + 1) : undefined} />
@@ -145,7 +155,11 @@ export function SourceView({ source, locator }: { source: ExtractedSource; locat
       </div>
       <Suspense fallback={<LoadingState label="Opening PDF…" compact />}><PdfView url={original} page={page} zoom={zoom} /></Suspense>
     </>}
-    {word && !textMode && <Suspense fallback={<LoadingState label="Opening Word document…" compact />}><DocxView url={original} /></Suspense>}
+    {word && !textMode && <Suspense fallback={<LoadingState label="Opening Word document…" compact />}>
+      <DocxView url={original} annotations={reviewMarks}
+        sections={reviewMarks.length ? passages.filter(passage => passage.kind === 'heading')
+          .map(passage => ({ locator: passage.id, title: passage.text })) : []} />
+    </Suspense>}
     {textMode && passages.length > 0 && <>
       <div className="document-search">
         <label className="field">Find in document<input type="search" placeholder="Enter a word or phrase" value={filter}

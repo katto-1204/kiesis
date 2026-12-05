@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowRight, BookOpen, ChartNoAxesColumnIncreasing, Check, ChevronRight, CircleHelp, ClipboardCheck,
-  Database, FileText, FlaskConical, GraduationCap, Link2, LockKeyhole, MessageCircle, Send } from 'lucide-react'
+import { ArrowLeft, ArrowRight, BookOpen, ChartNoAxesColumnIncreasing, Check, ChevronRight, CircleHelp, ClipboardCheck,
+  Database, FileText, FlaskConical, GraduationCap, Link2, LockKeyhole, MessageCircle, Send, Target } from 'lucide-react'
 import { api, post, type Evidence } from './api'
 import { ApprovalDialog, type Approval } from './approval'
 import type { Literature, ResearchTask } from './domain'
@@ -9,19 +9,16 @@ import { IssueDialog, type Screens } from './research'
 import { EvidenceLinks, Grid, Heading, LoadingState, Modal, Notice, Panel, Tabs, Tag, type OpenEvidence } from './ui'
 
 const ROADMAP_TABS = ['By phase', 'Ready now', 'Checklist', 'Dependencies'] as const
-const DEFENSE_PATH = [
-  { id: 'lab-approval', phase: 2, label: 'Check lab records', icon: FlaskConical },
-  { id: 'dataset', phase: 3, label: 'Approve the dataset', icon: Database },
-  { id: 'statistics', phase: 4, label: 'Verify statistics', icon: ChartNoAxesColumnIncreasing },
-  { id: 'discussion', phase: 6, label: 'Review the results', icon: FileText },
-  { id: 'manuscript-final', phase: 7, label: 'Finish the thesis', icon: ClipboardCheck },
-  { id: 'final-audit', phase: 8, label: 'Prepare for defense', icon: GraduationCap },
-] as const
+const PHASE_ICONS = [Target, FlaskConical, Database, ChartNoAxesColumnIncreasing, BookOpen, FileText, ClipboardCheck, GraduationCap]
+const PARALLEL_LABELS: Record<string, string> = {
+  scope: 'Document the actual sampling', rrl: 'Review the literature', field: 'Check the field records', plan: 'Review the statistical plan',
+}
 const TASK_STATUS: Record<string, string> = {
   Actionable: 'Ready to start', Blocked: 'Waiting on another task',
   'Awaiting evidence': 'Waiting for evidence', Verified: 'Verified',
 }
 const taskStatus = (status: string) => TASK_STATUS[status] || status
+const taskTone = (status: string) => status === 'Verified' ? 'good' : status === 'Actionable' ? 'info' : 'warn'
 
 export function Roadmap(props: Screens) {
   const { state, open, files, startJob, upload, go } = props
@@ -33,89 +30,139 @@ export function Roadmap(props: Screens) {
   const [waiting, setWaiting] = useState<ResearchTask | null>(null)
   const [why, setWhy] = useState('')
   const [waitError, setWaitError] = useState('')
+  const [saving, setSaving] = useState(false)
   if (!data) return <Heading title="Research roadmap">Import research materials to establish your first set of tasks.</Heading>
   const next = data.tasks.find(task => task.id === data.next)
   const phase = data.phases.find(item => item.number === (selectedPhase ?? next?.phase)) || data.phases[0]
   const phaseTasks = data.tasks.filter(task => task.phase === phase.number)
   const readyTasks = data.tasks.filter(task => task.status === 'Actionable')
-  const sideTasks = ['scope', 'rrl', 'field', 'plan'].map(id => readyTasks.find(task => task.id === id))
-    .filter((task): task is ResearchTask => !!task && task.id !== next?.id).slice(0, 3)
+  const sideTasks = Object.keys(PARALLEL_LABELS).flatMap(id => {
+    const task = readyTasks.find(item => item.id === id)
+    return task && task.id !== next?.id ? [task] : []
+  })
+  const nextPhase = data.phases.find(item => item.number === next?.phase)
+  const tasksById = new Map(data.tasks.map(task => [task.id, task]))
+  const phaseCounts = phaseTasks.reduce((counts, task) => {
+    if (task.status === 'Actionable') counts.ready += 1
+    if (task.status === 'Awaiting evidence') counts.evidence += 1
+    if (task.status === 'Blocked') counts.blocked += 1
+    return counts
+  }, { ready: 0, evidence: 0, blocked: 0 })
   const showTask = (task: ResearchTask) => {
     if (task.status === 'Awaiting evidence') { setWaiting(task); setWhy(''); setWaitError('') }
     else setChosen(task)
   }
   async function waitForEvidence() {
-    if (!waiting) return
+    if (!waiting || saving) return
     const resume = waiting.status === 'Awaiting evidence'
+    setSaving(true); setWaitError('')
     try {
       const result = await post<{ job: string }>('/decisions', { audit: state.audit, kind: 'task', target: waiting.id,
         state: resume ? 'resumed' : 'awaiting_evidence', note: resume ? 'Researcher resumed the task.' : why, value: {} })
       startJob(result.job); setWaiting(null)
     } catch (failure) { setWaitError((failure as Error).message) }
+    finally { setSaving(false) }
   }
-  const taskTitle = (id: string) => data.tasks.find(task => task.id === id)?.title || id
+  const taskTitle = (id: string) => tasksById.get(id)?.title || id
+  function selectPhase(number: number) {
+    setSelectedPhase(number)
+    if (tab !== 'By phase') setTab('By phase')
+    requestAnimationFrame(() => document.getElementById('roadmap-phase')?.scrollIntoView({ block: 'nearest' }))
+  }
   const approvals: Record<string, Approval> = {
     'lab-approval': { kind: 'scientific', target: 'laboratory-validation', title: 'Approve laboratory review' },
     dataset: { kind: 'dataset', target: 'analysis', title: 'Approve analysis dataset' },
     plan: { kind: 'analysis_plan', target: 'paired', title: 'Approve analysis plan' },
   }
   return <>
-    <Heading title="Research roadmap">{data.verified} of {data.total} tasks verified. Follow the main path or pick another task that’s ready.</Heading>
-    {next && <Panel className="next roadmap-next"><span className="eyebrow">Do this next</span><h2>{next.title}</h2>
-      <p>{next.issue?.actual || next.requirements}</p>
-      {next.issue && <p className="small">{next.id === 'LAB-001'
-        ? 'Look for the lab inventory and check whether the total includes control plates.'
-        : next.requirements}</p>}
-      <div className="actions"><button className="btn primary" onClick={() => showTask(next)}>Start task <ArrowRight size={15} /></button>
-        {next.issue && <button className="btn" onClick={() => { setWaiting(next); setWhy(''); setWaitError('') }}>Waiting for evidence</button>}</div></Panel>}
-    <Panel title="Path to defense" className="path-panel">
-      <ol className="defense-path" aria-label="Path to defense" data-tour-anchor="roadmap-path">{DEFENSE_PATH.map(({ id, phase: number, label, icon: Icon }, index) => {
-        const task = data.tasks.find(item => item.id === id)
-        const current = number === next?.phase
-        const complete = task?.status === 'Verified'
-        const status = complete ? 'Verified' : current ? 'Work here now' : task?.status === 'Blocked' ? 'Waiting' : taskStatus(task?.status || 'Unavailable')
-        return <li key={id}>
-          <button type="button" className="path-step" aria-controls={tab === 'By phase' ? 'roadmap-phase' : undefined}
-            aria-pressed={tab === 'By phase' && number === phase.number}
-            data-current={current} onClick={() => {
-              setSelectedPhase(number); setTab('By phase')
-              requestAnimationFrame(() => document.getElementById('roadmap-phase')?.scrollIntoView({ block: 'nearest' }))
-            }}>
-            <span className="path-icon"><Icon size={20} aria-hidden /></span>
-            <span className="path-copy"><strong>{label}</strong><span className="path-status">
-              {complete ? <Check size={12} /> : status === 'Waiting' ? <LockKeyhole size={11} /> : null}{status}
-            </span></span>
-          </button>
-          {index !== DEFENSE_PATH.length - 1 && <ChevronRight className="path-arrow" size={15} aria-hidden />}
-        </li>
-      })}</ol>
-      <p className="small muted path-caption">Select a step to see its tasks. The Dependencies tab shows what needs to happen first.</p>
-      {sideTasks.length > 0 && <div className="parallel-work"><h3>Work you can do in parallel</h3>
-        <div className="actions">{sideTasks.map(task => <button className="btn text" key={task.id} onClick={() => showTask(task)}>
-          {task.id === 'scope' ? 'Document the actual sampling' : task.id === 'rrl' ? 'Review the literature' :
-            task.id === 'field' ? 'Check the field records' : 'Review the statistical plan'} <ArrowRight size={14} />
-        </button>)}</div>
-      </div>}
+    <div className="planning-heading">
+      <Heading title="Research roadmap">{data.verified} of {data.total} tasks verified</Heading>
+      <button className="btn" onClick={() => go('Overview')}><ArrowLeft size={16} aria-hidden /> Back to overview</button>
+    </div>
+    <div className="roadmap-lead">
+      {next ? <Panel className="next roadmap-next">
+        <header className="overview-next-heading">
+          <span className="planning-icon"><ClipboardCheck size={22} aria-hidden /></span>
+          <div>
+            <h2>{next.title}</h2>
+            {nextPhase && <p className="small muted">{nextPhase.name}{state.stale && ' · Previous check'}</p>}
+          </div>
+        </header>
+        <p>{next.issue?.actual || next.requirements}</p>
+        <div className="actions"><button className="btn primary" onClick={() => showTask(next)}>Start task <ArrowRight size={15} aria-hidden /></button>
+          {next.issue && <button className="btn" onClick={() => { setWaiting(next); setWhy(''); setWaitError('') }}>Waiting for evidence</button>}</div>
+      </Panel> : <Panel title={data.defense_ready ? 'Defense checklist complete' : 'Tasks awaiting review'}>
+        <p className="small muted">{data.defense_ready ? 'Review the defense package and adviser approval in Workspace.' : 'Open the checklist to see what evidence or prerequisites each task needs.'}</p>
+      </Panel>}
+      {sideTasks.length > 0 && <Panel title="Work you can do in parallel" className="roadmap-parallel">
+        <ul>{sideTasks.map(task => <li key={task.id}>
+          <button className="btn text" onClick={() => showTask(task)}>{PARALLEL_LABELS[task.id]} <ChevronRight size={15} aria-hidden /></button>
+        </li>)}</ul>
+      </Panel>}
+    </div>
+    <Panel title="Path to defense" className="roadmap-map">
+      <p className="small muted">Select a phase to see its tasks. Open Dependencies to see what each task needs first.</p>
+      <nav aria-label="Research phases" data-tour-anchor="roadmap-path">
+        <ol className="roadmap-phases" aria-label="Path to defense">{data.phases.map(item => {
+          const Icon = PHASE_ICONS[item.number - 1] || ClipboardCheck
+          const phaseItems = data.tasks.filter(task => task.phase === item.number)
+          const current = item.number === next?.phase
+          const complete = item.total > 0 && item.verified === item.total
+          const ready = phaseItems.filter(task => task.status === 'Actionable').length
+          const waitingOnEvidence = phaseItems.some(task => task.status === 'Awaiting evidence')
+          const phaseStatus = complete ? 'Verified' : current ? 'Current focus' : ready ? ready + ' ready to start'
+            : waitingOnEvidence ? 'Waiting for evidence' : 'Waiting on tasks'
+          return <li key={item.number}>
+            <button className="roadmap-phase-step" type="button" aria-controls={tab === 'By phase' ? 'roadmap-phase' : undefined}
+              aria-pressed={tab === 'By phase' && item.number === phase.number} data-current={current}
+              onClick={() => selectPhase(item.number)}>
+              <span className="planning-icon"><Icon size={19} aria-hidden /></span>
+              <strong>{item.number}. {item.name}</strong>
+              <span className="roadmap-phase-state">
+                {complete ? <Check size={12} aria-hidden /> : !ready && !waitingOnEvidence ? <LockKeyhole size={11} aria-hidden /> : null}{phaseStatus}
+              </span>
+              <span className="small muted">{item.verified} of {item.total} verified</span>
+              <progress className="phase-progress" aria-hidden="true" value={item.verified} max={item.total || 1} />
+            </button>
+          </li>
+        })}</ol>
+      </nav>
     </Panel>
-    <Tabs values={ROADMAP_TABS} value={tab} onChange={setTab} />
-    {tab === 'By phase' && <Panel className="stack">
+    <Tabs values={ROADMAP_TABS} value={tab} onChange={setTab} label="Roadmap views" />
+    <Panel className="stack roadmap-task-panel">
       <div className="roadmap-phase-header" id="roadmap-phase">
-        <div><h2>{phase.name}</h2><p className="small muted">{phase.verified} of {phase.total} tasks verified</p></div>
-        <label className="field">Show tasks for<select value={phase.number} onChange={event => setSelectedPhase(Number(event.target.value))}>
-          {data.phases.map(item => <option key={item.number} value={item.number}>{item.name}</option>)}
-        </select></label>
+        {tab === 'By phase' ? <>
+          <div><h2>{phase.name}</h2><p className="small muted">{phase.verified} of {phase.total} tasks verified</p></div>
+          <div className="actions">
+            {phaseCounts.ready > 0 && <Tag text={phaseCounts.ready + ' ready'} tone="info" />}
+            {phaseCounts.evidence > 0 && <Tag text={phaseCounts.evidence + ' need evidence'} tone="warn" />}
+            {phaseCounts.blocked > 0 && <Tag text={phaseCounts.blocked + ' waiting on tasks'} tone="warn" />}
+          </div>
+        </> : <div><h2>{tab}</h2>{tab === 'Dependencies' && <p className="small muted">Expand a task’s prerequisites to open the work it depends on.</p>}</div>}
       </div>
-      <ul className="rows">{phaseTasks.map(task => <li key={task.id} className="row roadmap-task">
-        <button className="btn text" onClick={() => showTask(task)}>{task.title}<ChevronRight size={15} /></button>
-        <Tag text={taskStatus(task.status)} tone={task.status === 'Verified' ? 'good' : task.status === 'Actionable' ? 'info' : 'warn'} />
-      </li>)}</ul>
-    </Panel>}
-    {tab !== 'By phase' && <Panel title={tab}><Grid columns={tab === 'Dependencies' ? ['Task', 'Do this first', 'Status'] : ['Task', 'Phase', 'Status']}
-      rows={(tab === 'Ready now' ? readyTasks : data.tasks).map(task => [
-        <button className="btn text" onClick={() => showTask(task)}>{task.title}</button>,
-        tab === 'Dependencies' ? task.dependencies.map(taskTitle).join(' · ') || '—' : data.phases[task.phase - 1].name,
-        <Tag text={taskStatus(task.status)} />,
-      ])} /></Panel>}
+      {tab === 'Ready now' && !readyTasks.length && <p className="small muted">No tasks are ready to start.</p>}
+      <ul className="roadmap-task-list">{(tab === 'By phase' ? phaseTasks : tab === 'Ready now' ? readyTasks : data.tasks).map(task =>
+        <li key={task.id} className="roadmap-task-item">
+          <div className="roadmap-task-row">
+            <div>
+              <button className="btn text" onClick={() => showTask(task)}>{task.title}<ChevronRight size={15} aria-hidden /></button>
+              {tab !== 'By phase' && <p>{data.phases.find(item => item.number === task.phase)?.name}</p>}
+            </div>
+            <Tag text={taskStatus(task.status)} tone={taskTone(task.status)} />
+          </div>
+          {tab === 'Dependencies' && task.dependencies.length > 0 && <details className="roadmap-prerequisites">
+            <summary>{task.blocked_by.length ? task.blocked_by.length + ' to complete first' : 'Prerequisites complete'} <span className="muted">· {task.dependencies.length} total</span></summary>
+            <ul>{task.dependencies.map(id => {
+              const prerequisite = tasksById.get(id)
+              return prerequisite && <li key={id}>
+                <button className="btn text" onClick={() => showTask(prerequisite)}>{prerequisite.title} <ArrowRight size={14} aria-hidden /></button>
+                <span className="small muted">{taskStatus(prerequisite.status)}</span>
+              </li>
+            })}</ul>
+          </details>}
+        </li>
+      )}</ul>
+    </Panel>
     {chosen?.issue && <IssueDialog item={chosen.issue} open={open} close={() => setChosen(null)} startJob={startJob}
       context={{ files, audit: state.audit, upload }} />}
     {chosen && !chosen.issue && <Modal title={chosen.title} onClose={() => setChosen(null)}>
@@ -134,7 +181,8 @@ export function Roadmap(props: Screens) {
       {waiting.status === 'Awaiting evidence' ? <Notice tone="warn">{waiting.waiting_reason}</Notice>
         : <label className="field">Evidence you are waiting for<textarea value={why} onChange={event => setWhy(event.target.value)} /></label>}
       {waitError && <Notice tone="danger">{waitError}</Notice>}
-      <button className="btn primary" disabled={waiting.status !== 'Awaiting evidence' && why.trim().length < 3} onClick={() => void waitForEvidence()}>
+      {saving && <LoadingState label="Updating the roadmap…" compact />}
+      <button className="btn primary" disabled={saving || (waiting.status !== 'Awaiting evidence' && why.trim().length < 3)} onClick={() => void waitForEvidence()}>
         {waiting.status === 'Awaiting evidence' ? 'Resume task' : 'Save and continue with other tasks'}</button>
     </Modal>}
   </>
@@ -145,6 +193,9 @@ interface Answer {
   provider: string; context?: string; stale: boolean; audit: string | null
 }
 const prompts = ['What should I fix next?', 'Why are my dilution counts flagged?', 'Can I finalize my results?', 'What is missing from my RRL?', 'What might panelists ask?']
+const asksAboutScreen = (question: string) =>
+  /\b(explain|what does|what is|how do i read|how to read|what am i looking at)\b/i.test(question) &&
+  /\b(screen|page|chart|graph|plot|view)\b/i.test(question)
 const asksForRevision = (question: string) =>
   /\b(rewrite|reword|revise|draft|suggest)\b.*\b(thesis|manuscript|paragraph|section|objective|sentence|wording)\b/i.test(question)
 
@@ -174,6 +225,7 @@ export function Ask({ state, files, open, go, upload, startJob, context = 'Ask K
   const suggestions = embedded
     ? [`Explain the ${context} screen`, 'What should I fix next?', 'Can I finalize my results?', 'What might panelists ask?']
     : prompts
+  const screenGuide = !attachment && asksAboutScreen(question)
   return <>
     {!embedded && <Heading title="Ask KIESIS">Ask about the current audit, source records, next research tasks, or preparation for defense.</Heading>}
     <Panel title={embedded ? `Ask about ${context}` : 'Ask a research question'} className="stack">
@@ -186,10 +238,11 @@ export function Ask({ state, files, open, go, upload, startJob, context = 'Ask K
         </select></label><label className="field">Reference an imported file<select value={attachment} onChange={event => setAttachment(event.target.value)}>
           <option value="">No attachment</option>{files.filter(file => file.extracted && (file.role !== 'dataset' || file.active)).map(file => <option key={file.id} value={file.id}>{file.name}</option>)}
         </select></label></div>
-        {['openai', 'gemini'].includes(provider) && <label className="small"><input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} /> Send the question and selected evidence excerpts to the chosen provider.</label>}
+        {!attachment && <p className="small muted">No file selected. You can still ask about this screen or project evidence; select an imported file to ask about its contents.</p>}
+        {['openai', 'gemini'].includes(provider) && !screenGuide && <label className="small"><input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} /> Send the question and selected evidence excerpts to the chosen provider.</label>}
         {error && <Notice tone="danger">{error}</Notice>}
         {busy && <LoadingState label="Looking up evidence for your question…" compact />}
-        <div className="actions"><button className="btn primary" disabled={busy || question.trim().length < 3 || ['openai', 'gemini'].includes(provider) && !consent}><Send size={15} />{busy ? 'Checking evidence…' : 'Ask KIESIS'}</button>
+        <div className="actions"><button className="btn primary" disabled={busy || question.trim().length < 3 || ['openai', 'gemini'].includes(provider) && !consent && !screenGuide}><Send size={15} />{busy ? 'Checking evidence…' : 'Ask KIESIS'}</button>
           <button className="btn" type="button" onClick={() => upload('other evidence')}><Link2 size={15} /> Import supporting file</button></div>
       </form>
     </Panel>
@@ -197,7 +250,7 @@ export function Ask({ state, files, open, go, upload, startJob, context = 'Ask K
     {history.isError && <Notice tone="danger">{history.error.message}</Notice>}
     {[...(history.data || [])].reverse().map(answer => <Panel key={answer.id} title={answer.question} className="stack">
       <div className="actions">
-        <Tag text={answer.provider === 'offline' ? 'Project evidence' : 'AI draft · check evidence'} />
+        <Tag text={answer.provider === 'offline' ? 'Project evidence' : answer.provider === 'screen-guide' ? 'Built-in screen guide' : 'AI draft · check evidence'} />
         {answer.context && <Tag text={`Context: ${answer.context}`} />}
       </div>
       {!answer.context && <Notice tone="warn">This saved response predates screen context. Verify its claims against the sources or ask again for a fresh answer.</Notice>}

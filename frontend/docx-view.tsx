@@ -1,13 +1,136 @@
 import { useEffect, useState } from 'react'
 import { renderAsync } from 'docx-preview'
+import type { DocumentSection, PassageAnnotation } from './api'
 import { LoadingState, Notice } from './ui'
 
-export default function DocxView({ url }: { url: string }) {
+const NO_PASSAGE_ANNOTATIONS: PassageAnnotation[] = []
+
+function normalizedText(value: string) {
+  return value.normalize('NFKC').replace(/[\u00a0\u200b\ufffd]/g, ' ').replace(/\s+/g, ' ').trim()
+}
+
+function comparableText(value: string) {
+  return normalizedText(value).replace(/([a-z])([A-Z])/g, '$1 $2')
+    .toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+}
+
+function comparableCellText(value: string) {
+  return comparableText(value).replace(/\s/g, '')
+}
+
+function tableMatches(table: HTMLTableElement, annotation: PassageAnnotation) {
+  if (!annotation.rows?.length) return false
+  const actualRows = Array.from(table.rows).map(row =>
+    Array.from(row.cells).map(cell => comparableCellText(cell.textContent || '')).filter(Boolean))
+  if (actualRows.length !== annotation.rows.length) return false
+  return annotation.rows.every((row, index) => {
+    const expectedCells = [...new Set(row.map(comparableCellText).filter(Boolean))]
+    const actualCells = new Set(actualRows[index])
+    return expectedCells.length > 0 && expectedCells.every(cell => actualCells.has(cell))
+  })
+}
+
+function annotateDocument(container: HTMLElement, annotations: PassageAnnotation[], sections: DocumentSection[]) {
+  const paragraphs = Array.from(container.querySelectorAll('p')).filter(paragraph =>
+    !paragraph.closest('table, header, footer, .headerWrapper, .footerWrapper'))
+  const tables = Array.from(container.querySelectorAll('table')).filter(table =>
+    !table.closest('header, footer, .headerWrapper, .footerWrapper'))
+  const headingTargets = new Map<string, HTMLElement>()
+  const uniqueSections = sections.filter((section, index) =>
+    sections.findIndex(candidate => candidate.title === section.title) === index)
+  let headingCursor = 0
+  for (const section of uniqueSections) {
+    const headingIndex = paragraphs.findIndex((paragraph, index) =>
+      index >= headingCursor && comparableText(paragraph.textContent || '') === comparableText(section.title))
+    if (headingIndex >= 0) {
+      headingTargets.set(section.title, paragraphs[headingIndex])
+      headingCursor = headingIndex + 1
+    }
+  }
+  const groups = new Map<string, PassageAnnotation[]>()
+  for (const annotation of annotations.filter(item => /^(p|t):/.test(item.locator))) {
+    groups.set(annotation.locator, [...(groups.get(annotation.locator) || []), annotation])
+  }
+  const unmatched = new Set(groups.keys())
+  const annotationTargets = new Map<string, HTMLElement>()
+  let cursor = 0
+  for (const [locator, group] of groups) {
+    let targets: HTMLElement[] = []
+    if (locator.startsWith('p:')) {
+      const text = comparableText(group[0].text)
+      for (let start = cursor; start < paragraphs.length; start += 1) {
+        let combined = ''
+        for (let end = start; end < Math.min(paragraphs.length, start + 8); end += 1) {
+          const part = comparableText(paragraphs[end].textContent || '')
+          if (!part) break
+          combined = combined ? `${combined} ${part}` : part
+          if (combined === text) {
+            targets = paragraphs.slice(start, end + 1)
+            cursor = end + 1
+            break
+          }
+          if (!text.startsWith(combined)) break
+        }
+        if (targets.length) break
+      }
+    } else {
+      const index = Number(locator.slice(2)) - 1
+      const table = tables[index]
+      if (table && tableMatches(table, group[0])) targets = [table]
+    }
+    if (!targets.length) continue
+    unmatched.delete(locator)
+    for (const target of targets) {
+      target.classList.add(locator.startsWith('p:') ? 'kiesis-annotated-paragraph' : 'kiesis-annotated-table')
+      target.setAttribute('data-kiesis-highlight', 'true')
+      target.setAttribute('data-kiesis-locator', locator)
+    }
+    const target = targets[0]
+    const noteTarget = targets[targets.length - 1]
+    for (const annotation of group) {
+      if (!annotationTargets.has(annotation.section)) annotationTargets.set(annotation.section, target)
+      const note = container.ownerDocument.createElement('aside')
+      note.className = 'kiesis-review-note'
+      note.setAttribute('role', 'note')
+      note.setAttribute('data-kiesis-annotation', annotation.title)
+      note.setAttribute('data-kiesis-section', annotation.section)
+      note.setAttribute('data-severity', annotation.severity.toLowerCase())
+      const heading = container.ownerDocument.createElement('strong')
+      heading.textContent = annotation.title
+      const action = container.ownerDocument.createElement('p')
+      action.textContent = annotation.action
+      note.append(heading, action)
+      noteTarget.after(note)
+    }
+  }
+  const counts = new Map<string, number>()
+  for (const annotation of annotations) counts.set(annotation.section, (counts.get(annotation.section) || 0) + 1)
+  const sectionEntries = uniqueSections.map(section => ({
+    title: section.title, count: counts.get(section.title) || 0,
+    target: headingTargets.get(section.title) || annotationTargets.get(section.title),
+  }))
+  for (const [title, count] of counts) {
+    if (sections.some(section => section.title === title)) continue
+    sectionEntries.push({ title, count, target: annotationTargets.get(title) })
+  }
+  const navigableSections = sectionEntries.filter((section): section is typeof section & { target: HTMLElement } => !!section.target)
+  navigableSections.forEach((section, index) => {
+    section.target.id = `kiesis-section-${index + 1}`
+    section.target.setAttribute('data-kiesis-section-target', 'true')
+  })
+  return { unmatched: [...unmatched], sections: navigableSections }
+}
+
+export default function DocxView({ url, annotations, sections = [] }: {
+  url: string; annotations?: PassageAnnotation[]; sections?: DocumentSection[]
+}) {
+  const reviewMarks = annotations || NO_PASSAGE_ANNOTATIONS
   const [pages, setPages] = useState('')
   const [failed, setFailed] = useState(false)
+  const [unmatched, setUnmatched] = useState<string[]>([])
   useEffect(() => {
     const controller = new AbortController()
-    setPages(''); setFailed(false)
+    setPages(''); setFailed(false); setUnmatched([])
     async function load() {
       const response = await fetch(url, { signal: controller.signal })
       if (!response.ok) throw Error('Document unavailable')
@@ -18,24 +141,98 @@ export default function DocxView({ url }: { url: string }) {
         className: 'kiesis-docx', useBase64URL: true, renderAltChunks: false,
         renderChanges: false, ignoreLastRenderedPageBreak: false,
       })
+      const annotated = annotateDocument(container, reviewMarks, sections)
       for (const link of container.querySelectorAll('a[href]')) {
         if (!link.getAttribute('href')?.startsWith('#')) link.removeAttribute('href')
       }
       if (controller.signal.aborted) return
-      setPages('<!doctype html><html lang="en"><head><meta charset="utf-8">' +
-        '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:; font-src data:">' +
-        '<meta name="viewport" content="width=device-width, initial-scale=1">' +
-        '<style>html,body{margin:0;background:#e8ece9;color:#202522} ' +
-        'body .kiesis-docx-wrapper{padding:16px 12px;background:#e8ece9;display:block} ' +
-        'body .kiesis-docx-wrapper>section{box-sizing:border-box;max-width:100%;margin:0 auto 12px;padding-inline:min(10vw,72pt)!important} ' +
-        'body .kiesis-docx img,body .kiesis-docx table{max-width:100%} ' +
-        '@media (max-width:520px){body .kiesis-docx-wrapper{padding:6px}body .kiesis-docx-wrapper>section{padding:20px!important;min-height:0!important}}</style>' +
-        '</head><body>' + container.innerHTML + '</body></html>')
+      setUnmatched(annotated.unmatched)
+      const frameDocument = container.ownerDocument
+      frameDocument.documentElement.lang = 'en'
+      const charset = frameDocument.createElement('meta')
+      charset.setAttribute('charset', 'utf-8')
+      const policy = frameDocument.createElement('meta')
+      policy.httpEquiv = 'Content-Security-Policy'
+      policy.content = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:"
+      const viewport = frameDocument.createElement('meta')
+      viewport.name = 'viewport'
+      viewport.content = 'width=device-width, initial-scale=1'
+      const base = frameDocument.createElement('base')
+      base.href = 'about:srcdoc'
+      const style = frameDocument.createElement('style')
+      style.textContent = `
+        html,body{margin:0;background:#e8ece9;color:#202522}
+        .kiesis-document-layout{display:grid;grid-template-columns:minmax(145px,190px) minmax(0,1fr);align-items:start;gap:12px;padding:12px}
+        .kiesis-document-layout:not(.kiesis-document-layout--annotated){grid-template-columns:minmax(0,1fr)}
+        .kiesis-section-nav{position:sticky;top:12px;max-height:calc(100vh - 24px);overflow:auto;box-sizing:border-box;padding:10px;border:1px solid #d5dcd7;border-radius:6px;background:#fff;font:12px/1.4 Lexend,system-ui,sans-serif}
+        .kiesis-section-nav h2{margin:0 0 8px;font-size:13px;color:#202522}
+        .kiesis-section-nav ul{display:grid;gap:3px;list-style:none;padding:0;margin:0}
+        .kiesis-section-nav a{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:5px 6px;border-radius:4px;color:#202522;text-decoration:none}
+        .kiesis-section-nav a:hover,.kiesis-section-nav a:focus-visible{background:#edf3ef;outline:2px solid #356b52;outline-offset:1px}
+        .kiesis-section-name{min-width:0;overflow-wrap:anywhere}
+        .kiesis-section-count{flex:0 0 auto;min-width:1.5em;padding:1px 5px;border-radius:10px;background:#e7eee9;color:#244b39;text-align:center;font-size:11px;font-weight:600}
+        .kiesis-document-pages{min-width:0}
+        body .kiesis-docx-wrapper{padding:16px 12px;background:#e8ece9;display:block}
+        body .kiesis-docx-wrapper>section{box-sizing:border-box;max-width:100%;margin:0 auto 12px;padding-inline:min(10vw,72pt)!important}
+        body .kiesis-docx img,body .kiesis-docx table{max-width:100%}
+        body .kiesis-docx p.kiesis-annotated-paragraph{background:#fff0b8!important;outline:2px solid #785200;outline-offset:3px;border-radius:3px;padding:2px 4px}
+        body .kiesis-docx table.kiesis-annotated-table{outline:2px solid #785200;outline-offset:3px;background:#fff0b8}
+        body .kiesis-docx table.kiesis-annotated-table tr{background:#fff0b8!important}
+        body .kiesis-review-note{box-sizing:border-box;display:grid;gap:3px;margin:6px 0 12px;padding:7px 9px;border:1px solid #c9a04b;border-left:3px solid #785200;border-radius:4px;background:#fff9e8;color:#202522;font:11px/1.4 Lexend,system-ui,sans-serif;break-inside:avoid}
+        body .kiesis-review-note[data-severity="critical"]{border-left-color:#8a2927}
+        body .kiesis-review-note p{margin:0}
+        @media (max-width:720px){
+          .kiesis-document-layout{grid-template-columns:minmax(0,1fr);gap:8px;padding:6px}
+          .kiesis-section-nav{position:static;max-height:none;padding:8px}
+          .kiesis-section-nav ul{display:flex;overflow-x:auto;gap:4px}
+          .kiesis-section-nav li{flex:0 0 auto;max-width:75%}
+          body .kiesis-docx-wrapper{padding:6px}
+          body .kiesis-docx-wrapper>section{padding:20px!important;min-height:0!important}
+        }`
+      frameDocument.head.replaceChildren(charset, policy, viewport, base, style)
+      const layout = frameDocument.createElement('div')
+      layout.className = annotated.sections.length
+        ? 'kiesis-document-layout kiesis-document-layout--annotated' : 'kiesis-document-layout'
+      if (annotated.sections.length) {
+        const nav = frameDocument.createElement('nav')
+        nav.className = 'kiesis-section-nav'
+        nav.setAttribute('aria-label', 'Manuscript sections')
+        const title = frameDocument.createElement('h2')
+        title.textContent = 'Sections'
+        const list = frameDocument.createElement('ul')
+        for (const [index, section] of annotated.sections.entries()) {
+          const item = frameDocument.createElement('li')
+          const link = frameDocument.createElement('a')
+          link.href = `#kiesis-section-${index + 1}`
+          link.setAttribute('data-kiesis-section-link', 'true')
+          const name = frameDocument.createElement('span')
+          name.className = 'kiesis-section-name'
+          name.textContent = section.title
+          const count = frameDocument.createElement('span')
+          count.className = 'kiesis-section-count'
+          count.setAttribute('data-kiesis-annotation-count', 'true')
+          count.textContent = String(section.count)
+          link.append(name, count)
+          item.append(link)
+          list.append(item)
+        }
+        nav.append(title, list)
+        layout.append(nav)
+      }
+      const pages = frameDocument.createElement('main')
+      pages.className = 'kiesis-document-pages'
+      pages.appendChild(container)
+      layout.append(pages)
+      frameDocument.body.append(layout)
+      setPages('<!doctype html>' + frameDocument.documentElement.outerHTML)
     }
     void load().catch(() => { if (!controller.signal.aborted) setFailed(true) })
     return () => controller.abort()
-  }, [url])
+  }, [url, reviewMarks, sections])
   if (failed) return <Notice tone="warn">Word preview is unavailable. Use Find text or download the original to read it.</Notice>
-  return pages ? <iframe title="Word document preview" className="word-preview" sandbox="" srcDoc={pages} />
-    : <LoadingState label="Rendering the Word pages…" compact />
+  return <div className="stack">
+    {unmatched.length > 0 && <Notice tone="warn">{unmatched.length} annotation{unmatched.length === 1 ? '' : 's'} could not be matched exactly ({unmatched.join(', ')}). Review them in the Annotations tab; the original document is unchanged.</Notice>}
+    {pages ? <iframe title="Word document preview" className="word-preview" sandbox="" srcDoc={pages} />
+      : <LoadingState label="Rendering the Word pages…" compact />}
+  </div>
 }

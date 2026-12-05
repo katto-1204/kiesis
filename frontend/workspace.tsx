@@ -109,9 +109,8 @@ export function FileList({ files, open, startJob }: { files: SourceFile[]; open:
 function Introduction({ profile, upload, hasFiles }: { profile: ResearchProfile; upload: StartUpload; hasFiles: boolean }) {
   const [step, setStep] = useState(0)
   return <>
-    <Heading title="Your thesis workspace" context="Welcome to KIESIS">Review your manuscript, verify research data, and see which task to work on next.</Heading>
+    <Heading title="Your thesis workspace">Review your manuscript, verify research data, and see which task to work on next.</Heading>
     <Panel className="next">
-      <span className="eyebrow">{step === 0 && !hasFiles ? 'Research workspace' : 'Research profile'}</span>
       <h2>{step === 0 && !hasFiles ? 'Clarity in every step of research.' : profile.title}</h2>
       {step === 0 && !hasFiles ? <button className="btn primary self-start" onClick={() => setStep(1)}>Get started <ArrowRight size={16} /></button> : <>
         <p>{profile.researcher} · {profile.institution}</p>
@@ -225,7 +224,7 @@ export function App() {
   return <div className={'layout ' + (compact && !drawer ? 'compact' : '')}>
     {drawer && <div className="overlay mobile-only" onClick={() => setDrawer(false)} />}
     <aside className={'sidebar ' + (drawer ? 'mobile-open' : '')}>
-      <div className="brand"><span className="brand-mark"><ScanLine size={23} /></span><span>KIESIS</span>
+      <div className="brand"><a href="#welcome" className="brand-home" aria-label="KIESIS welcome page"><span className="brand-mark"><ScanLine size={23} /></span><span>KIESIS</span></a>
         {drawer && <button className="mobile-only ml-auto" aria-label="Close navigation" onClick={() => setDrawer(false)}><X size={20} /></button>}</div>
       <div className="sidebar-profile">{researcher?.researcher || 'Thesis workspace'}<span>College of Veterinary Medicine</span></div>
       <nav className="nav" aria-label="Main navigation">{nav.map(([name, Icon]) =>
