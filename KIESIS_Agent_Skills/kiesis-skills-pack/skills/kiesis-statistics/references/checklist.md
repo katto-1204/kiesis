@@ -1,0 +1,2 @@
+# Statistical regression fixtures (historical only)
+TPC complete pairs 8; paired t=2.918, p=0.0224. MCA 7 numerical complete pairs; t=2.955, p=0.0255. Shapiro historical p≈0.2786 and 0.9603; Wilcoxon p≈0.0234 and 0.0469. Verify with equivalent data and settings, do not force agreement. TPC/matched MCA descriptive means differ from all-available means; explicitly label denominators. Report if library convention differs. Tables 1–6 follow baseline. Use actual computed statistics rather than copying these values.

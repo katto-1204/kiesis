@@ -1,0 +1,31 @@
+{
+  "name": "kiesis",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit && vite build --configLoader runner",
+    "dev": "vite --host 127.0.0.1 --configLoader runner",
+    "test:e2e": "playwright test"
+  },
+  "dependencies": {
+    "@fontsource/lexend": "^5.2.0",
+    "@tanstack/react-query": "^5.80.0",
+    "@tanstack/react-table": "^8.21.0",
+    "docx-preview": "^0.4.1",
+    "lucide-react": "^0.468.0",
+    "pdfjs-dist": "^4.10.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.51.0",
+    "@tailwindcss/vite": "^4.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.4.0",
+    "tailwindcss": "^4.0.0",
+    "typescript": "^5.8.0",
+    "vite": "^6.2.0"
+  }
+}
