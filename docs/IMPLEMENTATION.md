@@ -52,6 +52,8 @@ Verification passed for the production build, all 14 backend tests, and the Edge
 
 The Dataset overview shows the selected workbook, sample and pair totals, a filterable chart of plate readings, and the route from raw readings to analysis. The table views provide status filters, result counts, and source-cell links. The worksheet list shows names above their cell and formula counts on narrow screens.
 
+The Sanitary view groups checklist entries into one table per stall, with Yes/No/Unknown totals and the original source-cell links kept on each item. Edge workflow verification confirmed eight stall groups and all eight checklist rows for Stall 1.
+
 The production build and Edge workflow passed. Live verification from the selected workbook confirmed that the TNTC chart category opens 40 of 256 plate records, the above-range CFU filter finds one result, and its evidence opens Raw Counts cell H118. All nine views fit a 360 px screen. The worksheet list, keyboard navigation, and workbook import modal also passed at 320 px.
 
 ## Overview and research roadmap

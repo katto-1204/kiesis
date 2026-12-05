@@ -190,6 +190,11 @@ textarea { width: 100%; resize: vertical; min-height: 84px; }
 .dataset-search { flex: 1 1 12rem; }
 .dataset-table-toolbar { display: flex; gap: .45rem; flex-wrap: wrap; align-items: baseline; min-height: 1.3rem; }
 .dataset-table-toolbar details { margin-left: auto; max-width: 100%; }
+.stall-checklist-groups { display: grid; gap: .7rem; }
+.stall-checklist-group { display: grid; gap: .55rem; min-width: 0; padding: .7rem; border: 1px solid var(--border); border-radius: 8px; background: var(--paper); }
+.stall-checklist-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: .3rem .8rem; }
+.stall-checklist-head h3 { font-size: .92rem; font-weight: 600; }
+.stall-checklist-head > div { display: grid; gap: .12rem; }
 .dataset-table-toolbar details p { margin-top: .25rem; }
 .dataset-output .scroll-table { border: 1px solid var(--border); border-radius: 7px; }
 .dataset-output .scroll-table .column-picker { margin: .35rem .6rem; }

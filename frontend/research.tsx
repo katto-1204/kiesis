@@ -8,6 +8,7 @@ import { EvidenceLinks, Grid, Heading, LoadingState, Modal, Notice, Panel, Sourc
 import type { Page, StartJob, StartUpload } from './workspace'
 import { ApprovalDialog, type Approval } from './approval'
 import { References } from './guidance'
+import evidenceReview from './assets/evidence-review.webp'
 
 export interface Screens {
   profile: ResearchProfile; state: State<Snapshot>; files: SourceFile[]; open: OpenEvidence
@@ -85,19 +86,21 @@ export function Overview({ profile, state, open, go, startJob, files, upload }: 
     </div>
     <div className="overview-lead">
       <Panel className="next overview-next" tour="overview-task">
-        <header className="overview-next-heading">
-          <span className="planning-icon"><ClipboardCheck size={23} aria-hidden /></span>
-          <div>
+        <div className="overview-next-content">
+          <header className="overview-next-heading">
+            <div>
             <h2>{task?.title || (roadmap?.defense_ready ? 'Review your defense checklist' : 'Review your research tasks')}</h2>
             {currentPhase && <p className="small muted">{currentPhase.name}{state.stale && ' · Previous check'}</p>}
+            </div>
+          </header>
+          <p>{next?.actual || task?.requirements || (roadmap?.defense_ready ? 'Your research tasks have been verified.' : 'Open the roadmap to see what is still needed.')}</p>
+          {next?.id === 'LAB-001' && <p className="overview-next-hint">Check the lab log to see whether the reported total includes control plates.</p>}
+          <div className="actions">
+            <button className="btn primary" onClick={() => next ? setActive(next) : go('Roadmap')}>{task ? 'Continue task' : 'View roadmap'} <ArrowRight size={16} aria-hidden /></button>
+            {next?.evidence[0] && <button className="btn" onClick={() => open(next.evidence[0])}>View evidence</button>}
           </div>
-        </header>
-        <p>{next?.actual || task?.requirements || (roadmap?.defense_ready ? 'Your research tasks have been verified.' : 'Open the roadmap to see what is still needed.')}</p>
-        {next?.id === 'LAB-001' && <p className="overview-next-hint">Check the lab log to see whether the reported total includes control plates.</p>}
-        <div className="actions">
-          <button className="btn primary" onClick={() => next ? setActive(next) : go('Roadmap')}>{task ? 'Continue task' : 'View roadmap'} <ArrowRight size={16} aria-hidden /></button>
-          {next?.evidence[0] && <button className="btn" onClick={() => open(next.evidence[0])}>View evidence</button>}
         </div>
+        <img className="overview-evidence-art" src={evidenceReview} alt="" width={420} height={280} />
       </Panel>
       {roadmap && <Panel title="Research progress" className="stack overview-progress">
         <p className="overview-progress-count"><strong>{roadmap.verified}</strong> of {roadmap.total} tasks verified</p>
@@ -419,13 +422,36 @@ export function Dataset({ state, open, upload, files, startJob }: Screens) {
 }
 
 function FieldGrid({ kind, rows, open }: { kind: string; rows: FieldRow[]; open: OpenEvidence }) {
+  if (kind === 'Sanitary') {
+    const groups = new Map<number, FieldRow[]>()
+    for (const row of rows) groups.set(row.stall, [...(groups.get(row.stall) || []), row])
+    const stalls = Array.from(groups.entries()).sort(([first], [second]) => first - second)
+    return <div className="stall-checklist-groups">
+      {stalls.map(([stall, observations], index) => {
+        const yes = observations.filter(row => row.score === 1).length
+        const no = observations.filter(row => row.score === 0).length
+        const unknown = observations.length - yes - no
+        const title = 'Stall ' + stall
+        return <section className="stall-checklist-group" data-stall={stall}
+          aria-labelledby={'sanitary-stall-' + index} key={stall}>
+          <header className="stall-checklist-head">
+            <div><h3 id={'sanitary-stall-' + index}>{title}</h3>
+              <span className="small muted">{observations.length} checklist items</span></div>
+            <span className="small muted">{yes} yes · {no} no · {unknown} unknown</span>
+          </header>
+          <Grid columns={['Checklist item', 'Compliance', 'Evidence']} rows={observations.map(row => [
+            row.item, row.score === 1 ? 'Yes' : row.score === 0 ? 'No' : 'Unknown',
+            <EvidenceLinks items={row.evidence.slice(0, 1)} open={open} />,
+          ])} />
+        </section>
+      })}
+    </div>
+  }
   const columns = kind === 'Organoleptic' ? ['Sample', 'Scores', 'Total', 'Category', 'Evidence']
-    : kind === 'Sanitary' ? ['Stall', 'Checklist item', 'Compliance', 'Evidence']
-      : ['Stall', 'Period', 'Workbook date', 'Parameter', 'Recorded', 'Normalized', 'Evidence']
+    : ['Stall', 'Period', 'Workbook date', 'Parameter', 'Recorded', 'Normalized', 'Evidence']
   return <Grid columns={columns} rows={rows.map(row => {
     const cells = kind === 'Organoleptic' ? [row.sample, row.scores?.join(', '), display(row.total), display(row.category)]
-      : kind === 'Sanitary' ? [row.stall, row.item, row.score === 1 ? 'Yes' : row.score === 0 ? 'No' : 'Unknown']
-        : [row.stall, row.period, display(row.date), row.parameter, display(row.original), display(row.value)]
+      : [row.stall, row.period, display(row.date), row.parameter, display(row.original), display(row.value)]
     return [...cells, <EvidenceLinks items={row.evidence.slice(0, 1)} open={open} />]
   })} />
 }

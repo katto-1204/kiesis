@@ -4,7 +4,7 @@ import { ArrowLeft, ArrowRight, BookOpen, ChartNoAxesColumnIncreasing, Check, Ch
   Database, FileText, FlaskConical, GraduationCap, Link2, LockKeyhole, MessageCircle, Send, Target } from 'lucide-react'
 import { api, post, type Evidence } from './api'
 import { ApprovalDialog, type Approval } from './approval'
-import type { Literature, ResearchTask } from './domain'
+import type { Literature, ResearchTask, RoadmapResult } from './domain'
 import { IssueDialog, type Screens } from './research'
 import { EvidenceLinks, Grid, Heading, LoadingState, Modal, Notice, Panel, Tabs, Tag, type OpenEvidence } from './ui'
 
@@ -19,6 +19,44 @@ const TASK_STATUS: Record<string, string> = {
 }
 const taskStatus = (status: string) => TASK_STATUS[status] || status
 const taskTone = (status: string) => status === 'Verified' ? 'good' : status === 'Actionable' ? 'info' : 'warn'
+
+function PhaseConnections({ phases, number, tasksById, selectPhase }: {
+  phases: RoadmapResult['phases']; number: number
+  tasksById: ReadonlyMap<string, ResearchTask>; selectPhase: (number: number) => void
+}) {
+  const incoming = new Set<number>()
+  const outgoing = new Set<number>()
+  for (const task of tasksById.values()) {
+    for (const id of task.dependencies) {
+      const source = tasksById.get(id)
+      if (!source || source.phase === task.phase) continue
+      if (task.phase === number) incoming.add(source.phase)
+      if (source.phase === number) outgoing.add(task.phase)
+    }
+  }
+  const current = phases.find(phase => phase.number === number)
+  if (!current || (!incoming.size && !outgoing.size)) return null
+
+  function connectedPhases(numbers: ReadonlySet<number>, label: string) {
+    return <div className="phase-connection-group">
+      <p>{label}</p>
+      <ul>{phases.filter(phase => numbers.has(phase.number)).map(phase => <li key={phase.number}>
+        <button type="button" onClick={() => selectPhase(phase.number)}>
+          {phase.name}<ChevronRight size={14} aria-hidden />
+        </button>
+      </li>)}</ul>
+    </div>
+  }
+
+  return <figure className="phase-connections">
+    <figcaption><strong>How this phase connects</strong><span className="small muted">Arrows show where one phase uses work from another.</span></figcaption>
+    <div className="phase-connection-diagram">
+      {incoming.size > 0 && <>{connectedPhases(incoming, 'Uses work from')}<ArrowRight className="phase-connection-arrow" size={21} aria-hidden /></>}
+      <div className="phase-connection-group phase-connection-current"><p>Selected phase</p><strong>{current.name}</strong></div>
+      {outgoing.size > 0 && <><ArrowRight className="phase-connection-arrow" size={21} aria-hidden />{connectedPhases(outgoing, 'Feeds into')}</>}
+    </div>
+  </figure>
+}
 
 export function Roadmap(props: Screens) {
   const { state, open, files, startJob, upload, go } = props
@@ -141,6 +179,7 @@ export function Roadmap(props: Screens) {
         </> : <div><h2>{tab}</h2>{tab === 'Dependencies' && <p className="small muted">Expand a task’s prerequisites to open the work it depends on.</p>}</div>}
       </div>
       {tab === 'Ready now' && !readyTasks.length && <p className="small muted">No tasks are ready to start.</p>}
+      {tab === 'By phase' && <PhaseConnections phases={data.phases} number={phase.number} tasksById={tasksById} selectPhase={selectPhase} />}
       <ul className="roadmap-task-list">{(tab === 'By phase' ? phaseTasks : tab === 'Ready now' ? readyTasks : data.tasks).map(task =>
         <li key={task.id} className="roadmap-task-item">
           <div className="roadmap-task-row">

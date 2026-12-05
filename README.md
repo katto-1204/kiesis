@@ -2,6 +2,8 @@
 
 KIESIS is the local research workspace for Kimberlee P. Santos’s retail pork thesis. It imports research files, checks evidence and calculations, records decisions, and prepares research reports.
 
+For detailed local startup and a manual, no-AI research workflow, see the [Manual Startup and Research Guide](docs/MANUAL_GUIDE.md).
+
 ## Run on Windows
 
 Install Python 3.14, uv, and Node.js 22 or later. Run the setup command from this folder.
