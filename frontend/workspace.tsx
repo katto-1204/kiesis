@@ -7,7 +7,7 @@ import { EvidenceDialog, EvidenceLinks, Heading, LoadingState, Modal, Notice, Pa
 import type { Snapshot } from './domain'
 import { Dataset, Manuscript, Overview } from './research'
 import { Statistics } from './statistics'
-import { Ask, Roadmap } from './guidance'
+import { Ask, AssistantLauncher, Roadmap } from './guidance'
 import { Workspace } from './management'
 import { GuidedTour, HelpDialog, TOUR_STEPS } from './help'
 
@@ -274,5 +274,6 @@ export function App() {
     {tour && <GuidedTour index={tour.index} ready={!!state.data?.audit} loading={booting} onExit={closeTour} onStep={index => {
       setTour({ ...tour, index }); go(TOUR_STEPS[index].page, true)
     }} />}
+    {props && <AssistantLauncher {...props} page={page} />}
   </div>
 }

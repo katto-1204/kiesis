@@ -52,6 +52,7 @@ export interface Evidence {
   locator: string
   label?: string
   title?: string
+  section?: string
   text?: string
 }
 

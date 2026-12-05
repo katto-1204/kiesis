@@ -1,7 +1,7 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, BookOpen, ChartNoAxesColumnIncreasing, Check, ChevronRight, CircleHelp, ClipboardCheck,
-  Database, FileText, FlaskConical, GraduationCap, Link2, LockKeyhole, Send } from 'lucide-react'
+  Database, FileText, FlaskConical, GraduationCap, Link2, LockKeyhole, MessageCircle, Send } from 'lucide-react'
 import { api, post, type Evidence } from './api'
 import { ApprovalDialog, type Approval } from './approval'
 import type { Literature, ResearchTask } from './domain'
@@ -142,11 +142,14 @@ export function Roadmap(props: Screens) {
 
 interface Answer {
   id: string; question: string; answer: string; sources: Evidence[]; task: string | null; proposals: string[]
-  provider: string; stale: boolean; audit: string | null
+  provider: string; context?: string; stale: boolean; audit: string | null
 }
 const prompts = ['What should I fix next?', 'Why are my dilution counts flagged?', 'Can I finalize my results?', 'What is missing from my RRL?', 'What might panelists ask?']
+const asksForRevision = (question: string) =>
+  /\b(rewrite|reword|revise|draft|suggest)\b.*\b(thesis|manuscript|paragraph|section|objective|sentence|wording)\b/i.test(question)
 
-export function Ask({ state, files, open, go, upload, startJob }: Screens) {
+export function Ask({ state, files, open, go, upload, startJob, context = 'Ask KIESIS', embedded = false }:
+  Screens & { context?: string; embedded?: boolean }) {
   const queryClient = useQueryClient()
   const history = useQuery({ queryKey: ['assistant-history'], queryFn: () => api<Answer[]>('/assistant/history') })
   const providers = useQuery({ queryKey: ['providers'], queryFn: () => api<Record<string, boolean>>('/assistant/settings') })
@@ -162,18 +165,21 @@ export function Ask({ state, files, open, go, upload, startJob }: Screens) {
   async function submit(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError('')
     try {
-      const answer = await post<Answer>('/assistant/ask', { question, provider, consent, attachment: attachment || null })
+      const answer = await post<Answer>('/assistant/ask', { question, provider, consent, attachment: attachment || null, context })
       queryClient.setQueryData<Answer[]>(['assistant-history'], previous => [...(previous || []), answer].slice(-100))
       setQuestion(''); setConsent(false)
     } catch (failure) { setError((failure as Error).message) }
     finally { setBusy(false) }
   }
+  const suggestions = embedded
+    ? [`Explain the ${context} screen`, 'What should I fix next?', 'Can I finalize my results?', 'What might panelists ask?']
+    : prompts
   return <>
-    <Heading title="Ask KIESIS">Ask about the current audit, source records, next research tasks, or preparation for defense.</Heading>
-    <Panel title="Ask a research question" className="stack">
-      <div className="actions">{prompts.map(item => <button key={item} className="btn" onClick={() => setQuestion(item)}><CircleHelp size={14} />{item}</button>)}</div>
+    {!embedded && <Heading title="Ask KIESIS">Ask about the current audit, source records, next research tasks, or preparation for defense.</Heading>}
+    <Panel title={embedded ? `Ask about ${context}` : 'Ask a research question'} className="stack">
+      <div className="actions">{suggestions.map(item => <button key={item} className="btn" onClick={() => setQuestion(item)}><CircleHelp size={14} />{item}</button>)}</div>
       <form onSubmit={submit} className="stack">
-        <label className="field" data-tour-anchor="ask-question">Question<textarea value={question} onChange={event => setQuestion(event.target.value)} required /></label>
+        <label className="field" data-tour-anchor={embedded ? undefined : 'ask-question'}>Question<textarea value={question} onChange={event => setQuestion(event.target.value)} required autoFocus={embedded} /></label>
         <div className="two-col"><label className="field">Answer mode<select value={provider} onChange={event => { setProvider(event.target.value); setConsent(false) }}>
           <option value="offline">Offline evidence and guidance</option><option value="ollama" disabled={!providers.data?.ollama}>Ollama local model</option>
           <option value="openai" disabled={!providers.data?.openai}>OpenAI-compatible</option><option value="gemini" disabled={!providers.data?.gemini}>Gemini</option>
@@ -190,15 +196,23 @@ export function Ask({ state, files, open, go, upload, startJob }: Screens) {
     {history.isPending && <LoadingState label="Opening conversation history…" compact />}
     {history.isError && <Notice tone="danger">{history.error.message}</Notice>}
     {[...(history.data || [])].reverse().map(answer => <Panel key={answer.id} title={answer.question} className="stack">
-      <Tag text={answer.provider === 'offline' ? 'Project evidence' : 'Semantic draft'} />
+      <div className="actions">
+        <Tag text={answer.provider === 'offline' ? 'Project evidence' : 'AI draft · check evidence'} />
+        {answer.context && <Tag text={`Context: ${answer.context}`} />}
+      </div>
+      {!answer.context && <Notice tone="warn">This saved response predates screen context. Verify its claims against the sources or ask again for a fresh answer.</Notice>}
       {(answer.stale || answer.audit !== state.audit) && <Notice tone="warn">This answer used an earlier set of files or decisions.</Notice>}
       <p>{answer.answer}</p>
-      {answer.sources.filter(item => item.text).slice(0, 5).map((item, index) => <blockquote className="notice small" key={index}>{item.text}</blockquote>)}
-      <EvidenceLinks items={answer.sources} open={open} />
+      {answer.sources.slice(0, 5).map((item, index) => <div className="assistant-source" key={item.file + item.locator + index}>
+        <p className="small muted">{item.title || item.label || 'Project source'}{item.section ? ` · ${item.section}` : ''}</p>
+        {item.text && <blockquote className="notice small">{item.text}</blockquote>}
+        <EvidenceLinks items={[item]} open={open} />
+      </div>)}
       {answer.task && <div><button className="btn" onClick={() => go(answer.task === 'statistics' ? 'Statistics' : 'Roadmap')}>Open related work</button></div>}
-      {answer.proposals.map((text, index) => <div className="notice" key={index}><div className="stack"><p>{text}</p>
+      {asksForRevision(answer.question) && answer.proposals.map((text, index) => <div className="notice" key={index}><div className="stack"><p>{text}</p>
         <button className="btn" onClick={() => { setIssue(''); setProposal({ text, sources: answer.sources }) }}>Use as a draft revision</button></div></div>)}
     </Panel>)}
+
     {proposal && <Modal title="Attach proposal to a finding" onClose={() => setProposal(null)}>
       <label className="field">Manuscript finding<select value={issue} onChange={event => setIssue(event.target.value)}>
         <option value="">Choose finding</option>{(state.snapshot.issues || []).filter(item => item.id.startsWith('MAN-') && item.status !== 'resolved').map(item =>
@@ -210,6 +224,27 @@ export function Ask({ state, files, open, go, upload, startJob }: Screens) {
       }}>Continue</button>
     </Modal>}
     {draft && <ApprovalDialog item={draft} audit={state.audit} files={files} startJob={startJob} close={() => setDraft(null)} />}
+  </>
+}
+
+export function AssistantLauncher({ page, ...screens }: Screens & { page: string }) {
+  const [open, setOpen] = useState(false)
+  useEffect(() => {
+    if (!open) return
+    const frame = requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('.assistant-dialog textarea')?.focus())
+    return () => cancelAnimationFrame(frame)
+  }, [open])
+  return <>
+    <button type="button" className="assistant-launcher" aria-label="Ask KIESIS about current screen"
+      title={`Ask KIESIS about ${page}`} onClick={() => setOpen(true)}>
+      <MessageCircle size={18} aria-hidden /><span>Ask KIESIS</span>
+    </button>
+    {open && <Modal title="Ask KIESIS" onClose={() => setOpen(false)} className="assistant-dialog">
+      <div className="assistant-dialog-content">
+        <p className="assistant-context">Screen context: <strong>{page}</strong>. Answers use project evidence where available; verify the linked sources.</p>
+        <Ask {...screens} context={page} embedded />
+      </div>
+    </Modal>}
   </>
 }
 

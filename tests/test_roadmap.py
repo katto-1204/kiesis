@@ -16,6 +16,13 @@ def test_revised_manuscript_and_offline_roadmap(tmp_path):
         assert any(task["id"] == "rrl" and task["status"] == "Actionable" for task in first["tasks"])
         answer = api.post("/api/assistant/ask", json={"question": "What should I fix next?"}).json()
         assert answer["task"] == "LAB-001" and answer["sources"]
+        panel = api.post("/api/assistant/ask", json={
+            "question": "What might panelists ask?", "context": "Statistics",
+        }).json()
+        assert panel["context"] == "Statistics"
+        assert "Possible panel questions to prepare for" in panel["answer"]
+        assert "completed sample count differ" in panel["answer"]
+        assert panel["sources"] and panel["proposals"] == []
         assert not first["defense_ready"]
         waiting = api.post("/api/decisions", json={"audit": job, "kind": "task", "target": "LAB-001",
                            "state": "awaiting_evidence", "note": "Waiting for original laboratory log."}).json()

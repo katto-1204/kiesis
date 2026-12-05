@@ -26,7 +26,7 @@ Select **Help** in the top bar for tips about the current screen, a guided tour,
 
 ## Optional providers
 
-The assistant defaults to local evidence lookup and research guidance. Ollama uses `KIESIS_OLLAMA_MODEL` and a local service on `127.0.0.1:11434`. Configure an OpenAI-compatible service with `KIESIS_OPENAI_MODEL`, `KIESIS_OPENAI_KEY`, and optionally `KIESIS_OPENAI_BASE` as an HTTPS API base. For Gemini, put `GEMINI_API_KEY` in the private root `.env`; KIESIS loads it on startup and defaults to `gemini-2.5-flash`. Set `GEMINI_MODEL` to override the model. The existing `KIESIS_GEMINI_KEY` and `KIESIS_GEMINI_MODEL` names are also supported. Each external request asks before transmitting selected excerpts. Optional OpenAlex DOI lookup can use `KIESIS_OPENALEX_KEY`.
+The assistant defaults to local evidence lookup and research guidance. Ollama uses `KIESIS_OLLAMA_MODEL` and a local service on `127.0.0.1:11434`. Configure an OpenAI-compatible service with `KIESIS_OPENAI_MODEL`, `KIESIS_OPENAI_KEY`, and optionally `KIESIS_OPENAI_BASE` as an HTTPS API base. For Gemini, put `GEMINI_API_KEY` in the private root `.env`; KIESIS loads it on startup and defaults to `gemini-3.5-flash-lite`. Set `GEMINI_MODEL` to override the model. The existing `KIESIS_GEMINI_KEY` and `KIESIS_GEMINI_MODEL` names are also supported. Each external request asks before transmitting selected excerpts. Optional OpenAlex DOI lookup can use `KIESIS_OPENALEX_KEY`.
 
 To enable automatic semantic review, set KIESIS_AUTO_REVIEW to ollama, openai, or gemini. External automatic review also requires KIESIS_ALLOW_EXTERNAL_REVIEW=yes. This sends only the selected manuscript excerpts for the audit.
 

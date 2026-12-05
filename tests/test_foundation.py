@@ -1,11 +1,14 @@
+import json
 from os import environ
 from pathlib import Path
 from time import sleep
 
+import httpx
+
 from fastapi.testclient import TestClient
 
 from backend.app import create_app
-from backend.assistant import availability, configure_environment
+from backend.assistant import availability, configure_environment, gemini_http_error, semantic
 from backend.sources import PRIMARY_DATASET, STARTER_SOURCES
 
 
@@ -21,11 +24,89 @@ def test_gemini_key_loads_from_dotenv_and_uses_default_model(tmp_path, monkeypat
     configure_environment(env_file)
 
     assert environ["KIESIS_GEMINI_KEY"] == "local-test-key"
-    assert environ["KIESIS_GEMINI_MODEL"] == "gemini-2.5-flash"
+    assert environ["KIESIS_GEMINI_MODEL"] == "gemini-3.5-flash-lite"
     assert availability()["gemini"] is True
     with client(tmp_path) as api:
         api.get("/")
         assert api.get("/api/assistant/settings").json()["gemini"] is True
+
+
+def test_gemini_error_is_actionable_without_leaking_key(tmp_path, monkeypatch):
+    monkeypatch.setenv("KIESIS_GEMINI_KEY", "synthetic-test-secret")
+    response = httpx.Response(403, json={"error": {"message": "API key synthetic-test-secret is blocked"}})
+
+    message = gemini_http_error(response)
+
+    assert "API key or its project permissions" in message
+    assert "HTTP 403" in message
+    assert "synthetic-test-secret" not in message
+
+
+def test_assistant_exposes_gemini_http_error(tmp_path, monkeypatch):
+    import backend.app
+
+    def reject_request(*_args):
+        request = httpx.Request("POST", "https://generativelanguage.googleapis.com")
+        response = httpx.Response(403, json={"error": {"message": "Key is blocked"}}, request=request)
+        raise httpx.HTTPStatusError("Forbidden", request=request, response=response)
+
+    monkeypatch.setattr(backend.app, "semantic", reject_request)
+    with client(tmp_path) as api:
+        api.get("/")
+        response = api.post("/api/assistant/ask", json={
+            "question": "What might panelists ask?",
+            "provider": "gemini",
+            "consent": True,
+        })
+
+    assert response.status_code == 502
+    assert "Gemini rejected the API key" in response.json()["detail"]
+
+
+def test_semantic_prompt_uses_screen_context_and_requires_grounded_direct_answers(monkeypatch):
+    from backend import assistant
+
+    captured = {}
+
+    class Response:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"message": {"content": json.dumps({
+                "answer": "Possible panel questions [1].",
+                "sources": [1],
+                "proposals": [],
+            })}}
+
+    class Client:
+        def __init__(self, **_kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def post(self, _url, **kwargs):
+            captured.update(kwargs["json"])
+            return Response()
+
+    monkeypatch.setenv("KIESIS_OLLAMA_MODEL", "test-model")
+    monkeypatch.setattr(assistant.httpx, "Client", Client)
+    references = [{"title": "Methodology", "text": "The proposal describes a planned sample count."}]
+
+    answer, sources, proposals = semantic("ollama", "What might panelists ask?", references, False, "Statistics")
+
+    assert answer == "Possible panel questions [1]."
+    assert sources == references
+    assert proposals == []
+    assert json.loads(captured["messages"][1]["content"])["current_screen"] == "Statistics"
+    system_prompt = captured["messages"][0]["content"]
+    assert "Answer the user's exact question first" in system_prompt
+    assert "Never invent sample counts" in system_prompt
+    assert "Return proposals only when the user explicitly asks" in system_prompt
 
 
 def client(directory):

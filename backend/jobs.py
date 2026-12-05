@@ -153,7 +153,8 @@ class Jobs:
             return []
         match = " OR ".join(f'"{word}"' for word in words)
         return [dict(row) for row in connection.execute(
-            """SELECT file_id AS file,locator,title,section,substr(text,1,400) AS text
+            """SELECT file_id AS file,locator,title,section,
+            substr(text,1,800) || CASE WHEN length(text)>800 THEN ' …' ELSE '' END AS text
             FROM search JOIN files ON files.id=search.file_id WHERE search MATCH ? AND files.active=1
             ORDER BY rank LIMIT 12""", (match,),
         )]

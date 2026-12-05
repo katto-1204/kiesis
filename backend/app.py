@@ -3,6 +3,7 @@ from pathlib import Path
 from mimetypes import add_type
 from urllib.parse import urlsplit
 from difflib import SequenceMatcher
+from typing import Literal
 import asyncio
 import hmac
 import os
@@ -15,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 import httpx
 
-from .assistant import availability, local_answer, semantic
+from .assistant import availability, gemini_http_error, local_answer, semantic
 from .audit import audit_workspace
 from .backup import MAX_BACKUP, backup, restore
 from .decisions import DecisionRequest, record
@@ -51,6 +52,7 @@ class AskRequest(BaseModel):
     provider: str = "offline"
     consent: bool = False
     attachment: str | None = None
+    context: Literal["Overview", "Roadmap", "Manuscript", "Dataset", "Statistics", "Ask KIESIS", "Workspace"] = "Ask KIESIS"
 
 
 class LookupRequest(BaseModel):
@@ -394,20 +396,33 @@ def create_app(directory=None, workspace=ROOT, analyze=None):
                 raise problem("Choose the workbook currently used for analysis.")
             if not file["extraction"]:
                 raise problem("The attachment is awaiting extraction.")
-            retrieved = [{"file": file["id"], "locator": row["id"], "title": file["name"], "text": row["text"][:400]}
+            retrieved = [{"file": file["id"], "locator": row["id"], "title": file["name"],
+                          "text": row["text"][:800] + (" …" if len(row["text"]) > 800 else "")}
                          for row in file["extraction"]["passages"][:4]] + retrieved
         proposals, task = [], None
         if request.provider == "offline":
-            answer, sources, task = local_answer(question, data["snapshot"], retrieved)
+            answer, sources, task = local_answer(question, data["snapshot"], retrieved, request.context)
         else:
             try:
-                answer, sources, proposals = semantic(request.provider, question, retrieved, request.consent)
+                answer, sources, proposals = semantic(request.provider, question, retrieved, request.consent, request.context)
             except ValueError as exc:
                 raise problem(str(exc)) from exc
-            except (httpx.HTTPError, KeyError, IndexError, TypeError) as exc:
-                raise problem("Semantic review is unavailable. You can use offline evidence search.", 502) from exc
+            except httpx.HTTPStatusError as exc:
+                message = (gemini_http_error(exc.response) if request.provider == "gemini" else
+                           f"{request.provider.title()} returned HTTP {exc.response.status_code}. Check its configuration.")
+                raise problem(message, 502) from exc
+            except httpx.TimeoutException as exc:
+                raise problem(f"{request.provider.title()} timed out. Check your connection and retry.", 502) from exc
+            except httpx.RequestError as exc:
+                raise problem(f"Could not connect to {request.provider.title()}. Check your connection and retry.", 502) from exc
+            except (KeyError, IndexError, TypeError) as exc:
+                message = ("Gemini returned an unexpected response. Check the configured model and retry."
+                           if request.provider == "gemini" else
+                           f"{request.provider.title()} returned an unexpected response.")
+                raise problem(message, 502) from exc
         output = {"id": uid(), "created": now(), "question": question, "answer": answer, "sources": sources,
-                  "task": task, "proposals": proposals, "provider": request.provider, "audit": data["audit"], "stale": data["stale"]}
+                  "task": task, "proposals": proposals, "provider": request.provider, "context": request.context,
+                  "audit": data["audit"], "stale": data["stale"]}
         with store.lock, store.open() as connection:
             row = connection.execute("SELECT value FROM settings WHERE key='assistant_history'").fetchone()
             history = unpack(row["value"], []) if row else []

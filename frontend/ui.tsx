@@ -89,7 +89,8 @@ const DocxView = lazy(() => import('./docx-view'))
 export function EvidenceLinks({ items, open }: { items: Evidence[]; open: OpenEvidence }) {
   return <div className="actions">{items.filter(item => item.file).map((item, index) =>
     <button key={item.file + item.locator + index} onClick={() => open(item)} title={item.label || item.title} className="btn text evidence-link">
-      <ExternalLink size={13} />{item.locator.startsWith('sheet:') ? item.locator.slice(6) : item.label || item.title || item.locator || 'Open source'}</button>)}</div>
+      <ExternalLink size={13} />{item.locator.startsWith('sheet:') ? item.locator.slice(6)
+        : item.label || (item.title && item.section ? `${item.title} · ${item.section}` : item.title) || item.locator || 'Open source'}</button>)}</div>
 }
 
 export function SourceView({ source, locator }: { source: ExtractedSource; locator?: string }) {
