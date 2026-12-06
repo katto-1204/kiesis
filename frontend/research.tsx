@@ -8,7 +8,6 @@ import { EvidenceLinks, Grid, Heading, LoadingState, Modal, Notice, Panel, Sourc
 import type { Page, StartJob, StartUpload } from './workspace'
 import { ApprovalDialog, type Approval } from './approval'
 import { References } from './guidance'
-import evidenceReview from './assets/evidence-review.webp'
 
 export interface Screens {
   profile: ResearchProfile; state: State<Snapshot>; files: SourceFile[]; open: OpenEvidence
@@ -86,21 +85,19 @@ export function Overview({ profile, state, open, go, startJob, files, upload }: 
     </div>
     <div className="overview-lead">
       <Panel className="next overview-next" tour="overview-task">
-        <div className="overview-next-content">
-          <header className="overview-next-heading">
-            <div>
+        <header className="overview-next-heading">
+          <span className="planning-icon"><ClipboardCheck size={23} aria-hidden /></span>
+          <div>
             <h2>{task?.title || (roadmap?.defense_ready ? 'Review your defense checklist' : 'Review your research tasks')}</h2>
             {currentPhase && <p className="small muted">{currentPhase.name}{state.stale && ' · Previous check'}</p>}
-            </div>
-          </header>
-          <p>{next?.actual || task?.requirements || (roadmap?.defense_ready ? 'Your research tasks have been verified.' : 'Open the roadmap to see what is still needed.')}</p>
-          {next?.id === 'LAB-001' && <p className="overview-next-hint">Check the lab log to see whether the reported total includes control plates.</p>}
-          <div className="actions">
-            <button className="btn primary" onClick={() => next ? setActive(next) : go('Roadmap')}>{task ? 'Continue task' : 'View roadmap'} <ArrowRight size={16} aria-hidden /></button>
-            {next?.evidence[0] && <button className="btn" onClick={() => open(next.evidence[0])}>View evidence</button>}
           </div>
+        </header>
+        <p>{next?.actual || task?.requirements || (roadmap?.defense_ready ? 'Your research tasks have been verified.' : 'Open the roadmap to see what is still needed.')}</p>
+        {next?.id === 'LAB-001' && <p className="overview-next-hint">Check the lab log to see whether the reported total includes control plates.</p>}
+        <div className="actions">
+          <button className="btn primary" onClick={() => next ? setActive(next) : go('Roadmap')}>{task ? 'Continue task' : 'View roadmap'} <ArrowRight size={16} aria-hidden /></button>
+          {next?.evidence[0] && <button className="btn" onClick={() => open(next.evidence[0])}>View evidence</button>}
         </div>
-        <img className="overview-evidence-art" src={evidenceReview} alt="" width={420} height={280} />
       </Panel>
       {roadmap && <Panel title="Research progress" className="stack overview-progress">
         <p className="overview-progress-count"><strong>{roadmap.verified}</strong> of {roadmap.total} tasks verified</p>
@@ -593,8 +590,10 @@ export function Manuscript({ state, files, profile, open, startJob, upload }: Sc
     queryFn: () => api<{ kind: string; before: { file: string; id: string; text: string }[]; after: { file: string; id: string; text: string }[] }[]>(
       '/manuscript/compare?before=' + previous + '&after=' + current) })
   return <>
-    <Heading title="Manuscript">Review the current draft and trace each finding to its original passage.</Heading>
-    <div className="actions"><button className="btn" onClick={() => upload('manuscript')}><FileText size={16} /> Upload revision</button></div>
+    <div className="planning-heading">
+      <Heading title="Manuscript">Review the current draft and trace each finding to its original passage.</Heading>
+      <button className="btn" onClick={() => upload('manuscript')}><FileText size={16} /> Upload revision</button>
+    </div>
     <Tabs values={MANUSCRIPT_TABS} value={tab} onChange={setTab} tour="manuscript-tabs" />
     {tab === 'Document' && <Panel title={source.data?.name || 'Current document'}>
       {source.data ? <div className="stack">

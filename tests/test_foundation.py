@@ -8,7 +8,7 @@ import httpx
 from fastapi.testclient import TestClient
 
 from backend.app import create_app
-from backend.assistant import availability, configure_environment, gemini_http_error, semantic
+from backend.assistant import availability, configure_environment, extract_gemini_text, gemini_http_error, semantic, workspace_summary
 from backend.sources import PRIMARY_DATASET, STARTER_SOURCES
 
 
@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_gemini_key_loads_from_dotenv_and_uses_default_model(tmp_path, monkeypatch):
     env_file = tmp_path / ".env"
-    env_file.write_text("GEMINI_API_KEY=local-test-key\n", encoding="utf-8")
+    env_file.write_text("GEMINI_API_KEY=local-test-key\nGEMINI_MODEL=\n", encoding="utf-8")
     for name in ("KIESIS_GEMINI_KEY", "GEMINI_API_KEY", "KIESIS_GEMINI_MODEL", "GEMINI_MODEL"):
         monkeypatch.delenv(name, raising=False)
 
@@ -29,6 +29,39 @@ def test_gemini_key_loads_from_dotenv_and_uses_default_model(tmp_path, monkeypat
     with client(tmp_path) as api:
         api.get("/")
         assert api.get("/api/assistant/settings").json()["gemini"] is True
+
+
+def test_extract_gemini_text_skips_thought_parts_and_strips_fences():
+    payload = {"candidates": [{"content": {"parts": [
+        {"text": "internal thought", "thought": True},
+        {"text": "```json\n{\"answer\":\"Ok\",\"sources\":[],\"proposals\":[]}\n```"},
+    ]}}]}
+    assert json.loads(extract_gemini_text(payload))["answer"] == "Ok"
+
+
+def test_ai_answer_includes_references_and_guided_actions(tmp_path, monkeypatch):
+    import backend.app
+
+    def fake_semantic(*_args):
+        return "Reconcile the 256 recorded plates against the 320 reported total.", [], []
+
+    monkeypatch.setattr(backend.app, "semantic", fake_semantic)
+    with client(tmp_path) as api:
+        api.get("/")
+        job = api.post("/api/files/seed").json()["job"]
+        assert wait(api, job)["status"] == "complete"
+        response = api.post("/api/assistant/ask", json={
+            "question": "What should I fix next for my laboratory plates?",
+            "provider": "gemini",
+            "consent": True,
+            "context": "Overview",
+        })
+    assert response.status_code == 200
+    body = response.json()
+    assert body["sources"], "AI answers should include clickable project references"
+    assert body["actions"], "AI answers should include guided action buttons"
+    assert any(action.get("page") == "Dataset" for action in body["actions"])
+    assert any(action.get("page") == "Roadmap" for action in body["actions"])
 
 
 def test_gemini_error_is_actionable_without_leaking_key(tmp_path, monkeypatch):

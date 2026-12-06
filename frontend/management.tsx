@@ -112,7 +112,7 @@ function DefensePanel({ audit, open }: { audit: string | null; open: OpenEvidenc
     <Panel title="Defense readiness" className="stack"><div className="actions">
       <Tag text={data.ready ? 'Software checklist verified' : 'Research requirements pending'} /><Tag text={data.adviser_approval ? 'Adviser approval recorded' : 'Adviser approval pending'} /></div>
       <p>{data.summary} {data.analysis}</p></Panel>
-    <div className="two-col"><Panel title="Possible panel questions" className="stack">{data.questions.map(row =>
+    <div className="two-col"><Panel title="Possible panel questions" className="stack defense-qa">{data.questions.map(row =>
       <details key={row.question}><summary>{row.question}</summary><p className="small mt-2">{row.answer}</p><EvidenceLinks items={row.evidence} open={open} /></details>)}</Panel>
       <Panel title="Presentation outline"><ol className="list-decimal pl-5 stack small">{data.outline.map(item => <li key={item}>{item}</li>)}</ol></Panel></div>
     <Panel title="Remaining requirements"><Grid columns={['Requirement', 'Status', 'Verification']} rows={data.checklist.map(row =>
@@ -144,8 +144,10 @@ function Settings() {
   return <div className="stack">
     <Panel title="Research assistant providers" className="stack">
       <p className="small">Offline evidence search is available with local research files. Optional provider credentials are configured through the Windows launch environment.</p>
-      <Grid columns={['Provider', 'Configuration']} rows={Object.entries(providers.data || {}).map(([name, configured]) =>
-        [name, configured ? 'Available' : 'Setup required'])} />
+      <Grid columns={['Provider', 'Configuration']} rows={Object.entries(providers.data || {}).map(([name, configured]) => [
+        name === 'openai' ? 'OpenAI-compatible' : name[0].toUpperCase() + name.slice(1),
+        <Tag text={configured ? 'Available' : 'Setup required'} tone={configured ? 'good' : 'info'} />,
+      ])} />
     </Panel>
     <Panel title="Backup and restore" className="stack">
       <div><a href="/api/workspace/backup" className="btn"><HardDriveDownload size={16} /> Download workspace backup</a></div>

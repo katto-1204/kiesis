@@ -7,6 +7,7 @@ import { ApprovalDialog, type Approval } from './approval'
 import type { Literature, ResearchTask, RoadmapResult } from './domain'
 import { IssueDialog, type Screens } from './research'
 import { EvidenceLinks, Grid, Heading, LoadingState, Modal, Notice, Panel, Tabs, Tag, type OpenEvidence } from './ui'
+import type { Page } from './workspace'
 
 const ROADMAP_TABS = ['By phase', 'Ready now', 'Checklist', 'Dependencies'] as const
 const PHASE_ICONS = [Target, FlaskConical, Database, ChartNoAxesColumnIncreasing, BookOpen, FileText, ClipboardCheck, GraduationCap]
@@ -227,9 +228,12 @@ export function Roadmap(props: Screens) {
   </>
 }
 
+interface GuidedAction {
+  label: string; page?: Page; upload?: string; task?: string
+}
 interface Answer {
-  id: string; question: string; answer: string; sources: Evidence[]; task: string | null; proposals: string[]
-  provider: string; context?: string; stale: boolean; audit: string | null
+  id: string; question: string; answer: string; sources: Evidence[]; task: string | null; actions?: GuidedAction[]
+  proposals: string[]; provider: string; context?: string; stale: boolean; audit: string | null
 }
 const prompts = ['What should I fix next?', 'Why are my dilution counts flagged?', 'Can I finalize my results?', 'What is missing from my RRL?', 'What might panelists ask?']
 const asksAboutScreen = (question: string) =>
@@ -238,8 +242,8 @@ const asksAboutScreen = (question: string) =>
 const asksForRevision = (question: string) =>
   /\b(rewrite|reword|revise|draft|suggest)\b.*\b(thesis|manuscript|paragraph|section|objective|sentence|wording)\b/i.test(question)
 
-export function Ask({ state, files, open, go, upload, startJob, context = 'Ask KIESIS', embedded = false }:
-  Screens & { context?: string; embedded?: boolean }) {
+export function Ask({ state, files, open, go, upload, startJob, context = 'Ask KIESIS', embedded = false, onNavigate }:
+  Screens & { context?: string; embedded?: boolean; onNavigate?: () => void }) {
   const queryClient = useQueryClient()
   const history = useQuery({ queryKey: ['assistant-history'], queryFn: () => api<Answer[]>('/assistant/history') })
   const providers = useQuery({ queryKey: ['providers'], queryFn: () => api<Record<string, boolean>>('/assistant/settings') })
@@ -287,7 +291,7 @@ export function Ask({ state, files, open, go, upload, startJob, context = 'Ask K
     </Panel>
     {history.isPending && <LoadingState label="Opening conversation history…" compact />}
     {history.isError && <Notice tone="danger">{history.error.message}</Notice>}
-    {[...(history.data || [])].reverse().map(answer => <Panel key={answer.id} title={answer.question} className="stack">
+    {[...(history.data || [])].reverse().map(answer => <Panel key={answer.id} title={answer.question} className="stack ask-answer">
       <div className="actions">
         <Tag text={answer.provider === 'offline' ? 'Project evidence' : answer.provider === 'screen-guide' ? 'Built-in screen guide' : 'AI draft · check evidence'} />
         {answer.context && <Tag text={`Context: ${answer.context}`} />}
@@ -295,12 +299,25 @@ export function Ask({ state, files, open, go, upload, startJob, context = 'Ask K
       {!answer.context && <Notice tone="warn">This saved response predates screen context. Verify its claims against the sources or ask again for a fresh answer.</Notice>}
       {(answer.stale || answer.audit !== state.audit) && <Notice tone="warn">This answer used an earlier set of files or decisions.</Notice>}
       <p>{answer.answer}</p>
-      {answer.sources.slice(0, 5).map((item, index) => <div className="assistant-source" key={item.file + item.locator + index}>
-        <p className="small muted">{item.title || item.label || 'Project source'}{item.section ? ` · ${item.section}` : ''}</p>
-        {item.text && <blockquote className="notice small">{item.text}</blockquote>}
-        <EvidenceLinks items={[item]} open={open} />
-      </div>)}
-      {answer.task && <div><button className="btn" onClick={() => go(answer.task === 'statistics' ? 'Statistics' : 'Roadmap')}>Open related work</button></div>}
+      {answer.sources.length > 0 && <div className="assistant-sources-block stack">
+        <p className="small muted"><strong>Referenced sources</strong> ({Math.min(answer.sources.length, 5)})</p>
+        {answer.sources.slice(0, 5).map((item, index) => <div className="assistant-source" key={item.file + item.locator + index}>
+          <p className="small muted"><span className="assistant-ref-num">[{index + 1}]</span> {item.title || item.label || 'Project source'}{item.section ? ` · ${item.section}` : ''}</p>
+          {item.text && <blockquote className="notice small">{item.text}</blockquote>}
+          <EvidenceLinks items={[item]} open={ref => { onNavigate?.(); open(ref) }} />
+        </div>)}
+      </div>}
+      {(answer.task || (answer.actions && answer.actions.length > 0)) && <div className="assistant-guides">
+        <p className="small muted"><strong>Guided next steps</strong></p>
+        <div className="actions">
+          {answer.task && <button type="button" className="btn primary" onClick={() => { onNavigate?.(); go(answer.task === 'statistics' ? 'Statistics' : 'Roadmap') }}>Open related work <ArrowRight size={14} aria-hidden /></button>}
+          {(answer.actions || []).map((item, index) => <button type="button" className="btn" key={item.label + index} onClick={() => {
+            onNavigate?.()
+            if (item.upload) upload(item.upload)
+            else if (item.page) go(item.page)
+          }}>{item.label} <ArrowRight size={14} aria-hidden /></button>)}
+        </div>
+      </div>}
       {asksForRevision(answer.question) && answer.proposals.map((text, index) => <div className="notice" key={index}><div className="stack"><p>{text}</p>
         <button className="btn" onClick={() => { setIssue(''); setProposal({ text, sources: answer.sources }) }}>Use as a draft revision</button></div></div>)}
     </Panel>)}
@@ -334,7 +351,7 @@ export function AssistantLauncher({ page, ...screens }: Screens & { page: string
     {open && <Modal title="Ask KIESIS" onClose={() => setOpen(false)} className="assistant-dialog">
       <div className="assistant-dialog-content">
         <p className="assistant-context">Screen context: <strong>{page}</strong>. Answers use project evidence where available; verify the linked sources.</p>
-        <Ask {...screens} context={page} embedded />
+        <Ask {...screens} context={page} embedded onNavigate={() => setOpen(false)} />
       </div>
     </Modal>}
   </>

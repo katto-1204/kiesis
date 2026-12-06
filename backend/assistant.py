@@ -11,10 +11,10 @@ from pydantic import BaseModel, Field
 
 def configure_environment(env_file=None):
     load_dotenv(env_file or Path(__file__).resolve().parents[1] / ".env", override=False)
-    if not environ.get("KIESIS_GEMINI_KEY"):
-        environ["KIESIS_GEMINI_KEY"] = environ.get("GEMINI_API_KEY", "")
-    if not environ.get("KIESIS_GEMINI_MODEL"):
-        environ["KIESIS_GEMINI_MODEL"] = environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    if not (environ.get("KIESIS_GEMINI_KEY") or "").strip():
+        environ["KIESIS_GEMINI_KEY"] = (environ.get("GEMINI_API_KEY") or "").strip()
+    if not (environ.get("KIESIS_GEMINI_MODEL") or "").strip():
+        environ["KIESIS_GEMINI_MODEL"] = (environ.get("GEMINI_MODEL") or "").strip() or "gemini-3.5-flash-lite"
 
 
 configure_environment()
@@ -137,9 +137,92 @@ def local_answer(question, snapshot, retrieved, context="Ask KIESIS"):
 
 
 def availability():
-    return {"offline": True, "ollama": bool(environ.get("KIESIS_OLLAMA_MODEL")),
-            "openai": bool(environ.get("KIESIS_OPENAI_KEY") and environ.get("KIESIS_OPENAI_MODEL")),
-            "gemini": bool(environ.get("KIESIS_GEMINI_KEY") and environ.get("KIESIS_GEMINI_MODEL"))}
+    return {"offline": True, "ollama": bool((environ.get("KIESIS_OLLAMA_MODEL") or "").strip()),
+            "openai": bool((environ.get("KIESIS_OPENAI_KEY") or "").strip() and (environ.get("KIESIS_OPENAI_MODEL") or "").strip()),
+            "gemini": bool((environ.get("KIESIS_GEMINI_KEY") or "").strip() and (environ.get("KIESIS_GEMINI_MODEL") or "").strip())}
+
+
+def workspace_summary(snapshot):
+    if not snapshot:
+        return None
+    roadmap = snapshot.get("roadmap") or {}
+    stats = snapshot.get("statistics") or {}
+    scope = snapshot.get("scope") or {}
+    lab = snapshot.get("laboratory") or {}
+    issues = [item for item in snapshot.get("issues", []) if item.get("status") != "resolved"]
+    next_task = next((item for item in roadmap.get("tasks", []) if item["id"] == roadmap.get("next")), None)
+    paired = {medium: {"pairs": row.get("n"), "mean_diff": row.get("mean_difference"), "p": row.get("p"),
+                       "holm_p": row.get("holm_p"), "excluded": len(row.get("excluded") or [])}
+              for medium, row in (stats.get("paired") or {}).items()}
+    return {
+        "study_scope": {"stalls": scope.get("stalls"), "samples": len(scope.get("samples") or []),
+                        "pairs": scope.get("pairs")},
+        "roadmap": {"verified": roadmap.get("verified"), "total": roadmap.get("total"),
+                    "critical_open": roadmap.get("critical"), "defense_ready": roadmap.get("defense_ready"),
+                    "adviser_approval": roadmap.get("adviser_approval"),
+                    "next_task": {"id": next_task["id"], "title": next_task["title"],
+                                  "requirements": next_task.get("requirements")} if next_task else None},
+        "statistics": {"status": stats.get("status"), "lab_approved": stats.get("lab_approved"),
+                       "data_approved": stats.get("data_approved"), "plan_approved": stats.get("plan_approved"),
+                       "blockers": stats.get("blockers") or [], "paired": paired} if stats else None,
+        "laboratory_inventory": lab.get("inventory", {}).get("recorded") if lab else None,
+        "open_priority_findings": [{"id": item["id"], "severity": item["severity"], "title": item["title"],
+                                    "actual": item["actual"], "action": item["action"]}
+                                   for item in issues if item.get("severity") in {"critical", "major"}][:8],
+    }
+
+
+def guided_actions(question, snapshot, context="Ask KIESIS", task=None):
+    query = question.casefold()
+    roadmap = (snapshot or {}).get("roadmap") or {}
+    next_task = next((item for item in roadmap.get("tasks", []) if item["id"] == roadmap.get("next")), None)
+    actions = []
+    seen = set()
+
+    def add(label, *, page=None, upload=None, target_task=None):
+        key = (label, page, upload)
+        if key not in seen and len(actions) < 4:
+            seen.add(key)
+            item = {"label": label}
+            if page:
+                item["page"] = page
+            if upload:
+                item["upload"] = upload
+            if target_task:
+                item["task"] = target_task
+            actions.append(item)
+
+    if re.search(r"dilution|plate|control|laboratory|lab|stall 4|mca|pca|cfu|workbook|dataset", query):
+        add("Inspect records in Dataset", page="Dataset")
+        add("Upload laboratory evidence", upload="laboratory evidence")
+    if re.search(r"statist|finaliz|analysis|result|test|p-?value|paired|spearman|wilcoxon|interval", query):
+        add("Open Statistics workbench", page="Statistics")
+    if re.search(r"manuscript|rrl|citation|reference|literature|method|design|sampling|objective|rewrite|revise", query):
+        add("Review Manuscript findings", page="Manuscript")
+    if re.search(r"panel|defense|adviser|report|export|backup", query):
+        add("Open Defense & Reports in Workspace", page="Workspace")
+    if next_task and (task or re.search(r"next|fix|priority|roadmap|block|phase|finaliz|step", query) or not actions):
+        add(f"Go to Roadmap: {next_task['title']}", page="Roadmap", target_task=next_task["id"])
+    if not actions and context != "Roadmap":
+        add("Open Research roadmap", page="Roadmap")
+    return actions
+
+
+def extract_gemini_text(payload):
+    candidates = payload.get("candidates") or []
+    if not candidates:
+        reason = (payload.get("promptFeedback") or {}).get("blockReason")
+        raise ValueError(f"Gemini returned no answer ({reason})." if reason else "Gemini returned an empty response.")
+    parts = (candidates[0].get("content") or {}).get("parts") or []
+    chunks = [part["text"] for part in parts if isinstance(part, dict) and isinstance(part.get("text"), str) and not part.get("thought")]
+    if not chunks:
+        chunks = [part["text"] for part in parts if isinstance(part, dict) and isinstance(part.get("text"), str)]
+    text = "\n".join(chunks).strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.I | re.S).strip()
+    if not text:
+        raise ValueError("Gemini returned an empty response.")
+    return text
 
 
 def gemini_http_error(response):
@@ -165,7 +248,7 @@ def gemini_http_error(response):
     return f"{summary} (HTTP {status})" + (f" {detail[:240]}" if detail else "")
 
 
-def semantic(provider, question, references, consent, context="Ask KIESIS", attachment_selected=False):
+def semantic(provider, question, references, consent, context="Ask KIESIS", attachment_selected=False, workspace_state=None):
     if provider not in {"ollama", "openai", "gemini"} or not availability()[provider]:
         raise ValueError("Configure the selected provider on the Windows launcher first.")
     if provider != "ollama" and not consent:
@@ -177,7 +260,8 @@ def semantic(provider, question, references, consent, context="Ask KIESIS", atta
         "Answer the user's exact question first, in plain, concise language; do not begin with a generic disclaimer or restate the study. "
         "For software screen or chart questions, explain the supplied screen_help even when no file is attached; source excerpts do not describe the app UI. "
         "Do not claim UI details are unknown merely because research excerpts do not mention the screen. "
-        "Use only the supplied excerpts for factual claims. Cite each factual claim with its excerpt ID as [n], and list those same IDs in sources. "
+        "Use the supplied workspace_state (current audit findings, roadmap next task, and readiness) and source_excerpts for factual claims. "
+        "Cite each claim drawn from source_excerpts with its excerpt ID as [n], and list those same IDs in sources (only valid 1-based IDs present in source_excerpts). "
         "If evidence is missing or conflicting, say exactly what is unknown or conflicting instead of guessing. "
         "Distinguish reported, confirmed, verified, proposed, conflicting, unknown, and superseded information. "
         "Never invent sample counts, approvals, laboratory records, references, or regulatory limits. "
@@ -187,12 +271,15 @@ def semantic(provider, question, references, consent, context="Ask KIESIS", atta
         "Keep the answer under 180 words unless the user asks for detail. "
         "Respond as JSON with keys answer, sources (integer list), and proposals (string list)."
     )
+    user_payload = {"question": question, "current_screen": context,
+                    "screen_help": SCREEN_GUIDANCE.get(context),
+                    "attachment_selected": attachment_selected,
+                    "source_excerpts": payload}
+    if workspace_state:
+        user_payload["workspace_state"] = workspace_state
     messages = [
         {"role": "system", "content": instructions},
-        {"role": "user", "content": json.dumps({"question": question, "current_screen": context,
-                                                "screen_help": SCREEN_GUIDANCE.get(context),
-                                                "attachment_selected": attachment_selected,
-                                                "source_excerpts": payload}, ensure_ascii=False)},
+        {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
     ]
     with httpx.Client(timeout=45, follow_redirects=False) as client:
         if provider == "ollama":
@@ -202,15 +289,15 @@ def semantic(provider, question, references, consent, context="Ask KIESIS", atta
             response.raise_for_status()
             content = response.json()["message"]["content"]
         elif provider == "gemini":
-            model = quote(environ["KIESIS_GEMINI_MODEL"], safe="-_.")
+            model = quote(environ["KIESIS_GEMINI_MODEL"].strip(), safe="-_.")
             response = client.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                                   headers={"x-goog-api-key": environ["KIESIS_GEMINI_KEY"]},
+                                   headers={"x-goog-api-key": environ["KIESIS_GEMINI_KEY"].strip()},
                                    json={"system_instruction": {"parts": [{"text": instructions}]},
                                          "contents": [{"role": "user", "parts": [{"text": messages[1]["content"]}]}],
                                          "generationConfig": {"responseMimeType": "application/json",
                                                               "responseJsonSchema": Answer.model_json_schema()}})
             response.raise_for_status()
-            content = response.json()["candidates"][0]["content"]["parts"][0]["text"]
+            content = extract_gemini_text(response.json())
         else:
             endpoint = environ.get("KIESIS_OPENAI_BASE", "https://api.openai.com/v1")
             parsed = urlsplit(endpoint)

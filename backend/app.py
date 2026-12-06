@@ -16,7 +16,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 import httpx
 
-from .assistant import availability, gemini_http_error, is_screen_question, local_answer, screen_explanation, semantic
+from .assistant import (availability, gemini_http_error, guided_actions, is_screen_question, local_answer,
+                        screen_explanation, semantic, workspace_summary)
 from .audit import audit_workspace
 from .backup import MAX_BACKUP, backup, restore
 from .decisions import DecisionRequest, record
@@ -411,9 +412,25 @@ def create_app(directory=None, workspace=ROOT, analyze=None):
         elif request.provider == "offline":
             answer, sources, task = local_answer(question, data["snapshot"], retrieved, request.context)
         else:
+            if len(retrieved) < 2 and data["snapshot"].get("issues"):
+                existing = {(item.get("file"), item.get("locator")) for item in retrieved}
+                for item in data["snapshot"]["issues"]:
+                    if item.get("status") == "resolved" or item.get("severity") not in {"critical", "major"}:
+                        continue
+                    for ref in item.get("evidence", [])[:1]:
+                        if (ref["file"], ref["locator"]) not in existing:
+                            retrieved.append(ref | {"title": item["title"], "text": f"{item['actual']} {item['action']}"})
+                            existing.add((ref["file"], ref["locator"]))
+                    if len(retrieved) >= 4:
+                        break
             try:
                 answer, sources, proposals = semantic(request.provider, question, retrieved, request.consent,
-                                                      request.context, bool(request.attachment))
+                                                      request.context, bool(request.attachment),
+                                                      workspace_summary(data["snapshot"]))
+                if not sources and retrieved:
+                    sources = retrieved[:3]
+                if not task:
+                    _, _, task = local_answer(question, data["snapshot"], retrieved, request.context)
             except ValueError as exc:
                 raise problem(str(exc)) from exc
             except httpx.HTTPStatusError as exc:
@@ -429,9 +446,10 @@ def create_app(directory=None, workspace=ROOT, analyze=None):
                            if request.provider == "gemini" else
                            f"{request.provider.title()} returned an unexpected response.")
                 raise problem(message, 502) from exc
+        actions = [] if screen_question else guided_actions(question, data["snapshot"], request.context, task)
         output = {"id": uid(), "created": now(), "question": question, "answer": answer, "sources": sources,
-                  "task": task, "proposals": proposals, "provider": response_provider, "context": request.context,
-                  "audit": data["audit"], "stale": data["stale"]}
+                  "task": task, "actions": actions, "proposals": proposals, "provider": response_provider,
+                  "context": request.context, "audit": data["audit"], "stale": data["stale"]}
         with store.lock, store.open() as connection:
             row = connection.execute("SELECT value FROM settings WHERE key='assistant_history'").fetchone()
             history = unpack(row["value"], []) if row else []
