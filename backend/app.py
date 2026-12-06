@@ -399,6 +399,10 @@ def create_app(directory=None, workspace=ROOT, analyze=None):
             manuscript_id = data["snapshot"].get("manuscript")
             manuscript_file = source(manuscript_id) if manuscript_id else None
             manuscript_passages = {p["id"]: p for p in (manuscript_file or {}).get("extraction", {}).get("passages", [])}
+            wants_historical = bool(re.search(r"alignment scan|historical|previous (?:thesis )?review|57/100", question, re.I))
+            if not wants_historical:
+                retrieved = [item for item in retrieved
+                             if (active_files.get(item.get("file")) or {}).get("role") != "historical audit"]
             role_rank = {"manuscript": 0, "dataset": 1, "laboratory evidence": 1, "field evidence": 1,
                          "literature": 2, "historical audit": 3}
             retrieved.sort(key=lambda item: (
@@ -412,9 +416,12 @@ def create_app(directory=None, workspace=ROOT, analyze=None):
             if manuscript_id and manuscript_passages and data["snapshot"].get("issues"):
                 existing = {(item.get("file"), item.get("locator")) for item in retrieved}
                 manuscript_refs = []
-                for finding in data["snapshot"]["issues"]:
-                    if finding.get("status") == "resolved" or not finding["id"].startswith("MAN-"):
-                        continue
+                severity_rank = {"critical": 0, "major": 1, "warning": 2}
+                ordered_manuscript = sorted(
+                    [f for f in data["snapshot"]["issues"] if f.get("status") != "resolved" and f["id"].startswith("MAN-")],
+                    key=lambda item: (severity_rank.get(item.get("severity", ""), 3), item["id"]),
+                )
+                for finding in ordered_manuscript:
                     for ref in finding.get("evidence", []):
                         if ref["file"] == manuscript_id and ref["locator"] in manuscript_passages and (ref["file"], ref["locator"]) not in existing:
                             passage = manuscript_passages[ref["locator"]]
@@ -426,11 +433,11 @@ def create_app(directory=None, workspace=ROOT, analyze=None):
                             })
                             existing.add((ref["file"], ref["locator"]))
                             break
-                    if len(manuscript_refs) >= 4:
+                    if len(manuscript_refs) >= 6:
                         break
                 if manuscript_refs:
                     asks_lacking = bool(re.search(
-                        r"\b(lack|missing|wrong|error|issue|fix|next|manuscript|thesis|revise|weak|gap|problem|audit|improve|conflict|align)\b",
+                        r"\b(lack|missing|wrong|error|issue|fix|next|manuscript|thesis|revise|weak|gap|problem|audit|improve|conflict|align|section|part|work on)\b",
                         question, re.I,
                     ))
                     if asks_lacking or not any(item.get("file") == manuscript_id for item in retrieved[:2]):
@@ -466,13 +473,13 @@ def create_app(directory=None, workspace=ROOT, analyze=None):
             try:
                 answer, sources, proposals = semantic(request.provider, question, retrieved, request.consent,
                                                       request.context, bool(request.attachment),
-                                                      workspace_summary(data["snapshot"]))
+                                                      workspace_summary(data["snapshot"], manuscript_file))
                 if not sources and retrieved:
-                    sources = retrieved[:4]
+                    sources = retrieved[:5]
                 elif manuscript_id and not any(item.get("file") == manuscript_id for item in sources):
-                    manuscript_hits = [item for item in retrieved if item.get("file") == manuscript_id][:2]
+                    manuscript_hits = [item for item in retrieved if item.get("file") == manuscript_id][:3]
                     if manuscript_hits:
-                        sources = manuscript_hits + sources[:3]
+                        sources = manuscript_hits + sources[:2]
                 if not task:
                     _, _, task = local_answer(question, data["snapshot"], retrieved, request.context)
             except ValueError as exc:

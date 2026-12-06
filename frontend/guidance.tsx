@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, ArrowRight, BookOpen, ChartNoAxesColumnIncreasing, Check, ChevronRight, CircleHelp, ClipboardCheck,
-  Database, FileText, FlaskConical, GraduationCap, Link2, LockKeyhole, MessageCircle, Send, Target } from 'lucide-react'
+import { ArrowLeft, ArrowRight, BookOpen, ChartNoAxesColumnIncreasing, Check, ChevronLeft, ChevronRight, CircleHelp, ClipboardCheck,
+  Database, FileText, FlaskConical, GraduationCap, Link2, LockKeyhole, MessageCircle, ScanLine, Send, Sparkles, Target } from 'lucide-react'
 import { api, post, type Evidence } from './api'
 import { ApprovalDialog, type Approval } from './approval'
 import type { Literature, ResearchTask, RoadmapResult } from './domain'
@@ -256,12 +256,19 @@ export function Ask({ state, files, open, go, upload, startJob, context = 'Ask K
   const [proposal, setProposal] = useState<{ text: string; sources: Evidence[] } | null>(null)
   const [issue, setIssue] = useState('')
   const [draft, setDraft] = useState<Approval | null>(null)
+  const [pageNumber, setPageNumber] = useState(1)
+  const pageSize = embedded ? 3 : 5
+  const ordered = [...(history.data || [])].reverse()
+  const totalPages = Math.max(1, Math.ceil(ordered.length / pageSize))
+  const currentPage = Math.min(pageNumber, totalPages)
+  const startIndex = (currentPage - 1) * pageSize
+  const visibleAnswers = ordered.slice(startIndex, startIndex + pageSize).reverse()
   async function submit(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError('')
     try {
       const answer = await post<Answer>('/assistant/ask', { question, provider, consent, attachment: attachment || null, context })
       queryClient.setQueryData<Answer[]>(['assistant-history'], previous => [...(previous || []), answer].slice(-100))
-      setQuestion(''); setConsent(false)
+      setQuestion(''); setConsent(false); setPageNumber(1)
     } catch (failure) { setError((failure as Error).message) }
     finally { setBusy(false) }
   }
@@ -269,58 +276,122 @@ export function Ask({ state, files, open, go, upload, startJob, context = 'Ask K
     ? [`Explain the ${context} screen`, 'What should I fix next?', 'Can I finalize my results?', 'What might panelists ask?']
     : prompts
   const screenGuide = !attachment && asksAboutScreen(question)
-  return <>
-    {!embedded && <Heading title="Ask KIESIS">Ask about the current audit, source records, next research tasks, or preparation for defense.</Heading>}
-    <Panel title={embedded ? `Ask about ${context}` : 'Ask a research question'} className="stack">
-      <div className="actions">{suggestions.map(item => <button key={item} className="btn" onClick={() => setQuestion(item)}><CircleHelp size={14} />{item}</button>)}</div>
-      <form onSubmit={submit} className="stack">
-        <label className="field" data-tour-anchor={embedded ? undefined : 'ask-question'}>Question<textarea value={question} onChange={event => setQuestion(event.target.value)} required autoFocus={embedded} /></label>
-        <div className="two-col"><label className="field">Answer mode<select value={provider} onChange={event => { setProvider(event.target.value); setConsent(false) }}>
-          <option value="offline">Offline evidence and guidance</option><option value="ollama" disabled={!providers.data?.ollama}>Ollama local model</option>
-          <option value="openai" disabled={!providers.data?.openai}>OpenAI-compatible</option><option value="gemini" disabled={!providers.data?.gemini}>Gemini</option>
-        </select></label><label className="field assistant-attachment">Reference an imported file<select value={attachment} onChange={event => setAttachment(event.target.value)}>
-          <option value="">No attachment</option>{files.filter(file => file.extracted && (file.role !== 'dataset' || file.active)).map(file => <option key={file.id} value={file.id}>{file.name}</option>)}
-        </select></label></div>
-        {!attachment && <p className="small muted">No file selected. You can still ask about this screen or project evidence; select an imported file to ask about its contents.</p>}
-        {['openai', 'gemini'].includes(provider) && !screenGuide && <label className="small"><input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} /> Send the question and selected evidence excerpts to the chosen provider.</label>}
-        {error && <Notice tone="danger">{error}</Notice>}
-        {busy && <LoadingState label="Looking up evidence for your question…" compact />}
-        <div className="actions"><button className="btn primary" disabled={busy || question.trim().length < 3 || ['openai', 'gemini'].includes(provider) && !consent && !screenGuide}><Send size={15} />{busy ? 'Checking evidence…' : 'Ask KIESIS'}</button>
-          <button className="btn" type="button" onClick={() => upload('other evidence')}><Link2 size={15} /> Import supporting file</button></div>
-      </form>
-    </Panel>
-    {history.isPending && <LoadingState label="Opening conversation history…" compact />}
-    {history.isError && <Notice tone="danger">{history.error.message}</Notice>}
-    {[...(history.data || [])].reverse().map(answer => <Panel key={answer.id} title={answer.question} className="stack ask-answer">
-      <div className="actions">
-        <Tag text={answer.provider === 'offline' ? 'Project evidence' : answer.provider === 'screen-guide' ? 'Built-in screen guide' : 'AI draft · check evidence'} />
-        {answer.context && <Tag text={`Context: ${answer.context}`} />}
+  const paginationBar = totalPages > 1 && <nav className="ask-pagination" aria-label="Conversation history pages">
+    <span className="small muted">Page {currentPage} of {totalPages} · {ordered.length} messages</span>
+    <div className="ask-page-controls">
+      <button type="button" className="btn" disabled={currentPage >= totalPages} onClick={() => setPageNumber(currentPage + 1)}>
+        <ChevronLeft size={15} aria-hidden /> Older
+      </button>
+      <div className="ask-page-numbers">
+        {Array.from({ length: totalPages }, (_, index) => index + 1).map(num =>
+          <button key={num} type="button" className={'btn ask-page-num' + (num === currentPage ? ' primary' : '')}
+            aria-current={num === currentPage ? 'page' : undefined} onClick={() => setPageNumber(num)}>{num}</button>)}
       </div>
-      {!answer.context && <Notice tone="warn">This saved response predates screen context. Verify its claims against the sources or ask again for a fresh answer.</Notice>}
-      {(answer.stale || answer.audit !== state.audit) && <Notice tone="warn">This answer used an earlier set of files or decisions.</Notice>}
-      <p>{answer.answer}</p>
-      {answer.sources.length > 0 && <div className="assistant-sources-block stack">
-        <p className="small muted"><strong>Referenced sources</strong> ({Math.min(answer.sources.length, 5)})</p>
-        {answer.sources.slice(0, 5).map((item, index) => <div className="assistant-source" key={item.file + item.locator + index}>
-          <p className="small muted"><span className="assistant-ref-num">[{index + 1}]</span> {item.title || item.label || 'Project source'}{item.section ? ` · ${item.section}` : ''}</p>
-          {item.text && <blockquote className="notice small">{item.text}</blockquote>}
-          <EvidenceLinks items={[item]} open={ref => { onNavigate?.(); open(ref) }} />
-        </div>)}
+      <button type="button" className="btn" disabled={currentPage <= 1} onClick={() => setPageNumber(currentPage - 1)}>
+        Newer <ChevronRight size={15} aria-hidden />
+      </button>
+    </div>
+  </nav>
+  return <div className={'ask-shell ask-chat-layout' + (embedded ? ' ask-embedded' : '')}>
+    {!embedded && <header className="ask-chat-header">
+      <div><h1>Ask KIESIS</h1><p className="small muted">Evidence-grounded research assistant for your thesis.</p></div>
+      {ordered.length > 0 && <span className="ask-composer-badge"><Sparkles size={13} aria-hidden /> {ordered.length} {ordered.length === 1 ? 'message' : 'messages'}</span>}
+    </header>}
+    <div className="ask-thread stack">
+      {history.isPending && <LoadingState label="Opening conversation history…" compact />}
+      {history.isError && <Notice tone="danger">{history.error.message}</Notice>}
+      {paginationBar}
+      {!history.isPending && ordered.length === 0 && <div className="ask-empty">
+        <span className="ask-empty-mark"><ScanLine size={24} aria-hidden /></span>
+        <h2>How can KIESIS help with your thesis?</h2>
+        <p className="small muted">Ask about flagged passages in eto muna.docx, lab plate records, statistical readiness, or defense prep.</p>
       </div>}
-      {(answer.task || (answer.actions && answer.actions.length > 0)) && <div className="assistant-guides">
-        <p className="small muted"><strong>Guided next steps</strong></p>
-        <div className="actions">
-          {answer.task && <button type="button" className="btn primary" onClick={() => { onNavigate?.(); go(answer.task === 'statistics' ? 'Statistics' : 'Roadmap') }}>Open related work <ArrowRight size={14} aria-hidden /></button>}
-          {(answer.actions || []).map((item, index) => <button type="button" className="btn" key={item.label + index} onClick={() => {
-            onNavigate?.()
-            if (item.upload) upload(item.upload)
-            else if (item.page) go(item.page)
-          }}>{item.label} <ArrowRight size={14} aria-hidden /></button>)}
+      {visibleAnswers.map(answer => <article key={answer.id} className="panel ask-turn stack">
+        <div className="ask-user-row">
+          <div className="ask-user-bubble"><h2 className="ask-user-text">{answer.question}</h2></div>
         </div>
-      </div>}
-      {asksForRevision(answer.question) && answer.proposals.map((text, index) => <div className="notice" key={index}><div className="stack"><p>{text}</p>
-        <button className="btn" onClick={() => { setIssue(''); setProposal({ text, sources: answer.sources }) }}>Use as a draft revision</button></div></div>)}
-    </Panel>)}
+        <div className="ask-assistant-row">
+          <span className="ask-avatar" aria-hidden><ScanLine size={16} /></span>
+          <div className="ask-assistant-body stack">
+            <div className="actions ask-meta-tags">
+              <Tag text={answer.provider === 'offline' ? 'Project evidence' : answer.provider === 'screen-guide' ? 'Built-in screen guide' : 'AI draft · check evidence'} />
+              {answer.context && <Tag text={`Context: ${answer.context}`} />}
+            </div>
+            {!answer.context && <Notice tone="warn">This saved response predates screen context. Verify its claims against the sources or ask again for a fresh answer.</Notice>}
+            {(answer.stale || answer.audit !== state.audit) && <Notice tone="warn">This answer used an earlier set of files or decisions.</Notice>}
+            <p className="ask-answer-body">{answer.answer}</p>
+            {answer.sources.length > 0 && <div className="assistant-sources-block stack">
+              <p className="small muted"><strong>Referenced sources</strong> ({Math.min(answer.sources.length, 5)})</p>
+              {answer.sources.slice(0, 5).map((item, index) => <div className="assistant-source" key={item.file + item.locator + index}>
+                <p className="small muted"><span className="assistant-ref-num">[{index + 1}]</span> {item.title || item.label || 'Project source'}{item.section ? ` · ${item.section}` : ''}</p>
+                {item.text && <blockquote className="notice small">{item.text}</blockquote>}
+                <EvidenceLinks items={[item]} open={ref => { onNavigate?.(); open(ref) }} />
+              </div>)}
+            </div>}
+            {(answer.task || (answer.actions && answer.actions.length > 0)) && <div className="assistant-guides">
+              <p className="small muted"><strong>Guided next steps</strong></p>
+              <div className="actions">
+                {answer.task && <button type="button" className="btn primary" onClick={() => { onNavigate?.(); go(answer.task === 'statistics' ? 'Statistics' : 'Roadmap') }}>Open related work <ArrowRight size={14} aria-hidden /></button>}
+                {(answer.actions || []).map((item, index) => <button type="button" className="btn" key={item.label + index} onClick={() => {
+                  onNavigate?.()
+                  if (item.upload) upload(item.upload)
+                  else if (item.page) go(item.page)
+                }}>{item.label} <ArrowRight size={14} aria-hidden /></button>)}
+              </div>
+            </div>}
+            {asksForRevision(answer.question) && answer.proposals.map((text, index) => <div className="notice" key={index}><div className="stack"><p>{text}</p>
+              <button className="btn" onClick={() => { setIssue(''); setProposal({ text, sources: answer.sources }) }}>Use as a draft revision</button></div></div>)}
+          </div>
+        </div>
+      </article>)}
+      {busy && <LoadingState label="Looking up evidence for your question…" compact />}
+    </div>
+    <div className="ask-composer-dock">
+      <div className="ask-prompts" role="group" aria-label="Suggested questions">
+        {suggestions.map(item => <button type="button" key={item} className="ask-prompt-chip" onClick={() => setQuestion(item)}>
+          <CircleHelp size={13} aria-hidden /><span>{item}</span>
+        </button>)}
+      </div>
+      <section className="panel ask-composer stack" aria-label={embedded ? `Ask about ${context}` : 'Ask a research question'}>
+        <form onSubmit={submit} className="ask-form stack">
+          <label className="field ask-input-field" data-tour-anchor={embedded ? undefined : 'ask-question'}>
+            <span className="sr-only">Question</span>
+            <textarea placeholder="Message KIESIS about eto muna.docx, lab records, statistics, or what to fix next… (Enter to send, Shift+Enter for new line)"
+              value={question} onChange={event => setQuestion(event.target.value)}
+              onKeyDown={event => {
+                if (event.key === 'Enter' && !event.shiftKey) {
+                  event.preventDefault()
+                  if (!busy && question.trim().length >= 3 && !(['openai', 'gemini'].includes(provider) && !consent && !screenGuide)) {
+                    event.currentTarget.form?.requestSubmit()
+                  }
+                }
+              }} required autoFocus={embedded} />
+          </label>
+          {['openai', 'gemini'].includes(provider) && !screenGuide && <label className="small ask-consent">
+            <input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} /> Send the question and selected evidence excerpts to the chosen provider.
+          </label>}
+          {error && <Notice tone="danger">{error}</Notice>}
+          <div className="ask-controls">
+            <div className="ask-selects">
+              <label className="field">Answer mode<select value={provider} onChange={event => { setProvider(event.target.value); setConsent(false) }}>
+                <option value="offline">Offline evidence and guidance</option><option value="ollama" disabled={!providers.data?.ollama}>Ollama local model</option>
+                <option value="openai" disabled={!providers.data?.openai}>OpenAI-compatible</option><option value="gemini" disabled={!providers.data?.gemini}>Gemini</option>
+              </select></label>
+              <label className="field assistant-attachment">Reference an imported file<select value={attachment} onChange={event => setAttachment(event.target.value)}>
+                <option value="">No attachment</option>{files.filter(file => file.extracted && (file.role !== 'dataset' || file.active)).map(file => <option key={file.id} value={file.id}>{file.name}</option>)}
+              </select></label>
+            </div>
+            <div className="actions ask-submit-row">
+              <button className="btn" type="button" onClick={() => upload('other evidence')}><Link2 size={15} /> Import supporting file</button>
+              <button className="btn primary" disabled={busy || question.trim().length < 3 || ['openai', 'gemini'].includes(provider) && !consent && !screenGuide}>
+                <Send size={15} />{busy ? 'Checking evidence…' : 'Ask KIESIS'}
+              </button>
+            </div>
+          </div>
+          {!attachment && <p className="small muted ask-hint">No file selected. You can still ask about this screen or project evidence; select an imported file to ask about its contents.</p>}
+        </form>
+      </section>
+    </div>
 
     {proposal && <Modal title="Attach proposal to a finding" onClose={() => setProposal(null)}>
       <label className="field">Manuscript finding<select value={issue} onChange={event => setIssue(event.target.value)}>
@@ -333,7 +404,7 @@ export function Ask({ state, files, open, go, upload, startJob, context = 'Ask K
       }}>Continue</button>
     </Modal>}
     {draft && <ApprovalDialog item={draft} audit={state.audit} files={files} startJob={startJob} close={() => setDraft(null)} />}
-  </>
+  </div>
 }
 
 export function AssistantLauncher({ page, ...screens }: Screens & { page: string }) {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { renderAsync } from 'docx-preview'
 import type { DocumentSection, PassageAnnotation } from './api'
 import { LoadingState, Notice } from './ui'
@@ -96,6 +96,13 @@ function annotateDocument(container: HTMLElement, annotations: PassageAnnotation
       target.id = 'kiesis-focus-target'
       focusTitle = group[0].title
     }
+    const labelCase = (value: string) => value ? value[0].toUpperCase() + value.slice(1).toLowerCase() : ''
+    const labelBar = container.ownerDocument.createElement('div')
+    labelBar.className = 'kiesis-bbox-label'
+    labelBar.setAttribute('data-severity', topSeverity)
+    if (isFocused) labelBar.setAttribute('data-kiesis-focus', 'true')
+    labelBar.textContent = `${labelCase(topSeverity)} · ${group[0].title}`
+    target.before(labelBar)
     const noteTarget = targets[targets.length - 1]
     for (const annotation of group) {
       if (!annotationTargets.has(annotation.section)) annotationTargets.set(annotation.section, target)
@@ -110,13 +117,23 @@ function annotateDocument(container: HTMLElement, annotations: PassageAnnotation
       head.className = 'kiesis-note-head'
       const badge = container.ownerDocument.createElement('span')
       badge.className = 'kiesis-note-badge'
-      badge.textContent = annotation.severity.toUpperCase()
+      badge.textContent = labelCase(annotation.severity)
       const heading = container.ownerDocument.createElement('strong')
       heading.textContent = annotation.title
       head.append(badge, heading)
+      note.append(head)
+      if (annotation.reason) {
+        const why = container.ownerDocument.createElement('p')
+        const whyLabel = container.ownerDocument.createElement('strong')
+        whyLabel.textContent = 'Issue: '
+        why.append(whyLabel, container.ownerDocument.createTextNode(annotation.reason))
+        note.append(why)
+      }
       const action = container.ownerDocument.createElement('p')
-      action.textContent = annotation.action
-      note.append(head, action)
+      const recLabel = container.ownerDocument.createElement('strong')
+      recLabel.textContent = 'Recommendation: '
+      action.append(recLabel, container.ownerDocument.createTextNode(annotation.action))
+      note.append(action)
       noteTarget.after(note)
     }
   }
@@ -142,6 +159,7 @@ export default function DocxView({ url, annotations, sections = [], focusLocator
   url: string; annotations?: PassageAnnotation[]; sections?: DocumentSection[]; focusLocator?: string
 }) {
   const reviewMarks = annotations || NO_PASSAGE_ANNOTATIONS
+  const iframeRef = useRef<HTMLIFrameElement>(null)
   const [pages, setPages] = useState('')
   const [failed, setFailed] = useState(false)
   const [unmatched, setUnmatched] = useState<string[]>([])
@@ -192,23 +210,29 @@ export default function DocxView({ url, annotations, sections = [], focusLocator
         body .kiesis-docx-wrapper{padding:16px 12px;background:#e8ece9;display:block}
         body .kiesis-docx-wrapper>section{box-sizing:border-box;max-width:100%;margin:0 auto 12px;padding-inline:min(10vw,72pt)!important}
         body .kiesis-docx img,body .kiesis-docx table{max-width:100%}
-        body .kiesis-docx p.kiesis-annotated-paragraph{background:#fff3c4!important;outline:2px solid #9a6700;outline-offset:3px;border-radius:4px;padding:3px 6px}
-        body .kiesis-docx p.kiesis-annotated-paragraph[data-severity="critical"]{background:#fde8e8!important;outline-color:#b42318}
-        body .kiesis-docx p.kiesis-annotated-paragraph[data-severity="major"]{background:#fef0db!important;outline-color:#b54708}
-        body .kiesis-docx table.kiesis-annotated-table{outline:2px solid #9a6700;outline-offset:3px;background:#fff3c4}
-        body .kiesis-docx table.kiesis-annotated-table[data-severity="critical"]{outline-color:#b42318;background:#fde8e8}
-        body .kiesis-docx table.kiesis-annotated-table tr{background:#fff3c4!important}
-        body .kiesis-docx [data-kiesis-focus="true"]{outline-width:3px!important;box-shadow:0 0 0 4px rgba(53,107,82,.25)}
-        body .kiesis-review-note{box-sizing:border-box;display:grid;gap:4px;margin:6px 0 14px;padding:8px 10px;border:1px solid #d4a74a;border-left:4px solid #9a6700;border-radius:5px;background:#fffaf0;color:#202522;font:11px/1.45 Lexend,system-ui,sans-serif;break-inside:avoid}
-        body .kiesis-review-note[data-severity="critical"]{border-color:#e5a5a0;border-left-color:#b42318;background:#fff5f5}
-        body .kiesis-review-note[data-severity="major"]{border-color:#e2b378;border-left-color:#b54708;background:#fff8ee}
+        body .kiesis-bbox-label{display:inline-block;margin:10px 0 0;padding:2px 8px;border:1px solid #dfd3aa;border-bottom:0;border-radius:5px 5px 0 0;background:#f7f2df;color:#6e5614;font-family:Lexend,system-ui,-apple-system,"Segoe UI",sans-serif!important;font-size:10.5px!important;font-weight:600!important;line-height:1.45!important;letter-spacing:0!important}
+        body .kiesis-bbox-label[data-severity="critical"]{background:#fbecec;border-color:#e5c3c1;color:#8f312e}
+        body .kiesis-bbox-label[data-severity="major"]{background:#fcf1e3;border-color:#e5cba8;color:#874e15}
+        body .kiesis-docx p.kiesis-annotated-paragraph{margin-top:0!important;background:#fdf8e6!important;border:1.5px solid #d4bd74!important;border-radius:0 5px 5px 5px;padding:6px 8px!important}
+        body .kiesis-docx p.kiesis-annotated-paragraph[data-severity="critical"]{background:#fdf2f2!important;border-color:#d89c9a!important}
+        body .kiesis-docx p.kiesis-annotated-paragraph[data-severity="major"]{background:#fef6eb!important;border-color:#dbb27d!important}
+        body .kiesis-docx table.kiesis-annotated-table{margin-top:0!important;border:1.5px solid #d4bd74!important;background:#fdf8e6}
+        body .kiesis-docx table.kiesis-annotated-table[data-severity="critical"]{border-color:#d89c9a!important;background:#fdf2f2}
+        body .kiesis-docx table.kiesis-annotated-table tr{background:#fdf8e6!important}
+        body .kiesis-docx [data-kiesis-focus="true"]{box-shadow:0 0 0 3px rgba(53,107,82,.22)}
+        body .kiesis-review-note,body .kiesis-review-note *{font-family:Lexend,system-ui,-apple-system,"Segoe UI",sans-serif!important}
+        body .kiesis-review-note{box-sizing:border-box;display:grid;gap:4px;margin:6px 0 12px;padding:8px 11px;border:1px solid #e2d9bd;border-left:3px solid #bfa455;border-radius:6px;background:#fcfaf2;color:#2a312d;font-size:11.5px!important;line-height:1.48!important;break-inside:avoid}
+        body .kiesis-review-note[data-severity="critical"]{border-color:#ebd2d0;border-left-color:#c26a67;background:#fefafa}
+        body .kiesis-review-note[data-severity="major"]{border-color:#ead6bc;border-left-color:#c98a47;background:#fffbf5}
         body .kiesis-note-head{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
-        body .kiesis-note-badge{display:inline-block;padding:1px 5px;border-radius:3px;font-size:9.5px;font-weight:700;letter-spacing:.03em;background:#785200;color:#fff}
-        body .kiesis-review-note[data-severity="critical"] .kiesis-note-badge{background:#b42318}
-        body .kiesis-review-note[data-severity="major"] .kiesis-note-badge{background:#b54708}
-        body .kiesis-focus-jump{display:block;margin-bottom:10px;padding:7px 9px;border-radius:6px;background:#356b52;color:#fff;font-weight:600;text-decoration:none;text-align:center}
+        body .kiesis-note-head strong{font-size:11.5px!important;font-weight:600!important;color:#1c2420}
+        body .kiesis-note-badge{display:inline-flex;align-items:center;padding:1px 7px;border-radius:999px;font-size:10px!important;font-weight:600!important;line-height:1.45!important;letter-spacing:0!important;background:#f2ead0;color:#6e5614;border:1px solid #dfd3aa}
+        body .kiesis-review-note[data-severity="critical"] .kiesis-note-badge{background:#fbecec;color:#8f312e;border-color:#e5c3c1}
+        body .kiesis-review-note[data-severity="major"] .kiesis-note-badge{background:#fcf1e3;color:#874e15;border-color:#e5cba8}
+        body .kiesis-focus-jump{display:block;margin-bottom:10px;padding:6px 9px;border-radius:6px;background:#356b52;color:#fff;font-family:Lexend,system-ui,-apple-system,"Segoe UI",sans-serif!important;font-size:11.5px!important;font-weight:500!important;text-decoration:none;text-align:center}
         body .kiesis-focus-jump:hover{background:#285440}
-        body .kiesis-review-note p{margin:0}
+        body .kiesis-review-note p{margin:0;font-size:11px!important;color:#45504a}
+        body .kiesis-review-note p strong{font-size:11px!important;font-weight:600!important;color:#1c2420}
         @media (max-width:720px){
           .kiesis-document-layout{grid-template-columns:minmax(0,1fr);gap:8px;padding:6px}
           .kiesis-section-nav{position:static;max-height:none;padding:8px}
@@ -267,7 +291,12 @@ export default function DocxView({ url, annotations, sections = [], focusLocator
   if (failed) return <Notice tone="warn">Word preview is unavailable. Use Find text or download the original to read it.</Notice>
   return <div className="stack">
     {unmatched.length > 0 && <Notice tone="warn">{unmatched.length} annotation{unmatched.length === 1 ? '' : 's'} could not be matched exactly ({unmatched.join(', ')}). Review them in the Annotations tab; the original document is unchanged.</Notice>}
-    {pages ? <iframe title="Word document preview" className="word-preview" sandbox="" srcDoc={pages} />
+    {pages ? <iframe ref={iframeRef} title="Word document preview" className="word-preview" sandbox="allow-same-origin" srcDoc={pages}
+      onLoad={() => {
+        if (!focusLocator) return
+        const target = iframeRef.current?.contentDocument?.getElementById('kiesis-focus-target')
+        target?.scrollIntoView({ block: 'center', behavior: 'instant' as ScrollBehavior })
+      }} />
       : <LoadingState label="Rendering the Word pages…" compact />}
   </div>
 }

@@ -72,6 +72,7 @@ export interface PassageAnnotation {
   rows?: string[][]
   title: string
   severity: string
+  reason?: string
   action: string
 }
 

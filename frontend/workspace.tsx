@@ -275,6 +275,6 @@ export function App() {
     {tour && <GuidedTour index={tour.index} ready={!!state.data?.audit} loading={booting} onExit={closeTour} onStep={index => {
       setTour({ ...tour, index }); go(TOUR_STEPS[index].page, true)
     }} />}
-    {props && <AssistantLauncher {...props} page={page} />}
+    {props && page !== 'Ask KIESIS' && <AssistantLauncher {...props} page={page} />}
   </div>
 }

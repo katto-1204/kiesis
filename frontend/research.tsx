@@ -516,7 +516,9 @@ export function buildPreviewAnnotations(source: ExtractedSource, snapshot?: Snap
   return manuscriptAnnotations(source, issues, citations).map(({ issue, evidence, passage, detail }) => ({
     locator: evidence.locator, text: passage.text, section: passage.section, rows: passage.rows,
     title: detail?.title || issue.title,
-    severity: issue.severity, action: detail?.action || issue.action,
+    severity: issue.severity,
+    reason: detail?.reason || issue.actual,
+    action: detail?.action || issue.action,
   }))
 }
 
@@ -593,7 +595,7 @@ export function Manuscript({ state, files, profile, open, startJob, upload }: Sc
   const previewAnnotations = useMemo<PassageAnnotation[]>(() => annotations.map(({ issue, evidence, passage, detail }) => ({
     locator: evidence.locator, text: passage.text, section: passage.section, rows: passage.rows,
     title: detail?.title || issue.title,
-    severity: issue.severity, action: detail?.action || issue.action,
+    severity: issue.severity, reason: detail?.reason || issue.actual, action: detail?.action || issue.action,
   })), [annotations])
   const canToggleMarkup = /\.docx$/i.test(source.data?.name || '')
   const scan = state.snapshot.historical?.source_files.find(file => /\.pdf$/i.test(file.name) && /alignment/i.test(file.name))

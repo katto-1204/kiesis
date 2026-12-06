@@ -196,12 +196,24 @@ export function EvidenceDialog({ item, onClose, annotationsFor, onOpenManuscript
 }) {
   const query = useQuery({ queryKey: ['file', item.file], queryFn: () => api<ExtractedSource>('/files/' + item.file) })
   const annotations = query.data && annotationsFor ? annotationsFor(query.data) : undefined
+  const focused = annotations?.filter(entry => entry.locator === item.locator) || []
   return <Modal title={query.data?.name || 'Source evidence'} onClose={onClose} wide>
     {query.isPending && <LoadingState label="Opening source…" detail="Looking up the original file and cited location." />}
     {query.isError && <Notice tone="danger">{query.error.message}</Notice>}
     {annotations && annotations.length > 0 && onOpenManuscript && <div className="actions">
       <Tag text={annotations.length + ' labeled bounding boxes in manuscript'} tone="warn" />
       <button type="button" className="btn" onClick={() => { onClose(); onOpenManuscript() }}>Open full Manuscript view</button>
+    </div>}
+    {focused.length > 0 && <div className="evidence-focus-card stack">
+      {focused.map((entry, index) => <div key={entry.title + index} className="stack">
+        <div className="actions">
+          <Tag text={entry.severity[0].toUpperCase() + entry.severity.slice(1).toLowerCase()} tone={entry.severity === 'critical' ? 'danger' : 'warn'} />
+          <strong>{entry.title}</strong>
+          <span className="small muted">{entry.section} · {entry.locator}</span>
+        </div>
+        {entry.reason && <p className="small"><strong>Issue:</strong> {entry.reason}</p>}
+        <p className="small"><strong>Recommendation:</strong> {entry.action}</p>
+      </div>)}
     </div>}
     {query.data && <SourceView key={item.file + item.locator} source={query.data} locator={item.locator} annotations={annotations} />}
   </Modal>

@@ -142,7 +142,7 @@ def availability():
             "gemini": bool((environ.get("KIESIS_GEMINI_KEY") or "").strip() and (environ.get("KIESIS_GEMINI_MODEL") or "").strip())}
 
 
-def workspace_summary(snapshot):
+def workspace_summary(snapshot, manuscript_file=None):
     if not snapshot:
         return None
     roadmap = snapshot.get("roadmap") or {}
@@ -154,7 +154,26 @@ def workspace_summary(snapshot):
     paired = {medium: {"pairs": row.get("n"), "mean_diff": row.get("mean_difference"), "p": row.get("p"),
                        "holm_p": row.get("holm_p"), "excluded": len(row.get("excluded") or [])}
               for medium, row in (stats.get("paired") or {}).items()}
+    manuscript_id = snapshot.get("manuscript")
+    passages = {p["id"]: p for p in (manuscript_file or {}).get("extraction", {}).get("passages", [])}
+    manuscript_sections = []
+    for item in issues:
+        if not item["id"].startswith("MAN-"):
+            continue
+        locations = []
+        for ref in item.get("evidence", []):
+            if ref.get("file") == manuscript_id and ref.get("locator") in passages:
+                passage = passages[ref["locator"]]
+                locations.append(f"{passage['section']} ({ref['locator']})")
+                if len(locations) >= 2:
+                    break
+        manuscript_sections.append({
+            "id": item["id"], "severity": item["severity"], "title": item["title"],
+            "manuscript_locations": locations or [ref.get("locator") for ref in item.get("evidence", [])[:2]],
+            "action": item["action"],
+        })
     return {
+        "active_manuscript": manuscript_file["name"] if manuscript_file else None,
         "study_scope": {"stalls": scope.get("stalls"), "samples": len(scope.get("samples") or []),
                         "pairs": scope.get("pairs")},
         "roadmap": {"verified": roadmap.get("verified"), "total": roadmap.get("total"),
@@ -166,6 +185,7 @@ def workspace_summary(snapshot):
                        "data_approved": stats.get("data_approved"), "plan_approved": stats.get("plan_approved"),
                        "blockers": stats.get("blockers") or [], "paired": paired} if stats else None,
         "laboratory_inventory": lab.get("inventory", {}).get("recorded") if lab else None,
+        "manuscript_sections_to_revise": manuscript_sections[:12],
         "open_priority_findings": [{"id": item["id"], "severity": item["severity"], "title": item["title"],
                                     "actual": item["actual"], "action": item["action"]}
                                    for item in issues if item.get("severity") in {"critical", "major"}][:8],
@@ -197,7 +217,7 @@ def guided_actions(question, snapshot, context="Ask KIESIS", task=None):
         add("Upload laboratory evidence", upload="laboratory evidence")
     if re.search(r"statist|finaliz|analysis|result|test|p-?value|paired|spearman|wilcoxon|interval", query):
         add("Open Statistics workbench", page="Statistics")
-    if re.search(r"manuscript|rrl|citation|reference|literature|method|design|sampling|objective|rewrite|revise", query):
+    if re.search(r"manuscript|rrl|citation|reference|literature|method|design|sampling|objective|rewrite|revise|section|align|thesis", query):
         add("Review Manuscript findings", page="Manuscript")
     if re.search(r"panel|defense|adviser|report|export|backup", query):
         add("Open Defense & Reports in Workspace", page="Workspace")
@@ -260,7 +280,8 @@ def semantic(provider, question, references, consent, context="Ask KIESIS", atta
         "Answer the user's exact question first, in plain, concise language; do not begin with a generic disclaimer or restate the study. "
         "For software screen or chart questions, explain the supplied screen_help even when no file is attached; source excerpts do not describe the app UI. "
         "Do not claim UI details are unknown merely because research excerpts do not mention the screen. "
-        "Use the supplied workspace_state (current audit findings, roadmap next task, and readiness) and source_excerpts for factual claims. "
+        "Use the supplied workspace_state (current audit findings, active_manuscript, manuscript_sections_to_revise, roadmap next task, and readiness) and source_excerpts for factual claims. "
+        "When asked which sections or parts of the thesis need work or alignment, name the exact sections and paragraph/table locators from manuscript_sections_to_revise in the active manuscript (not the historical alignment scan). "
         "Cite each claim drawn from source_excerpts with its excerpt ID as [n], and list those same IDs in sources (only valid 1-based IDs present in source_excerpts). "
         "If evidence is missing or conflicting, say exactly what is unknown or conflicting instead of guessing. "
         "Distinguish reported, confirmed, verified, proposed, conflicting, unknown, and superseded information. "
