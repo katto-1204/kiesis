@@ -30,7 +30,7 @@ function tableMatches(table: HTMLTableElement, annotation: PassageAnnotation) {
   })
 }
 
-function annotateDocument(container: HTMLElement, annotations: PassageAnnotation[], sections: DocumentSection[]) {
+function annotateDocument(container: HTMLElement, annotations: PassageAnnotation[], sections: DocumentSection[], focusLocator?: string) {
   const paragraphs = Array.from(container.querySelectorAll('p')).filter(paragraph =>
     !paragraph.closest('table, header, footer, .headerWrapper, .footerWrapper'))
   const tables = Array.from(container.querySelectorAll('table')).filter(table =>
@@ -53,7 +53,9 @@ function annotateDocument(container: HTMLElement, annotations: PassageAnnotation
   }
   const unmatched = new Set(groups.keys())
   const annotationTargets = new Map<string, HTMLElement>()
+  let focusTitle = ''
   let cursor = 0
+  const severityRank: Record<string, number> = { critical: 0, major: 1, warning: 2 }
   for (const [locator, group] of groups) {
     let targets: HTMLElement[] = []
     if (locator.startsWith('p:')) {
@@ -80,12 +82,20 @@ function annotateDocument(container: HTMLElement, annotations: PassageAnnotation
     }
     if (!targets.length) continue
     unmatched.delete(locator)
+    const topSeverity = [...group].sort((a, b) => (severityRank[a.severity.toLowerCase()] ?? 3) - (severityRank[b.severity.toLowerCase()] ?? 3))[0]?.severity.toLowerCase() || 'warning'
+    const isFocused = !!focusLocator && locator === focusLocator
     for (const target of targets) {
       target.classList.add(locator.startsWith('p:') ? 'kiesis-annotated-paragraph' : 'kiesis-annotated-table')
       target.setAttribute('data-kiesis-highlight', 'true')
       target.setAttribute('data-kiesis-locator', locator)
+      target.setAttribute('data-severity', topSeverity)
+      if (isFocused) target.setAttribute('data-kiesis-focus', 'true')
     }
     const target = targets[0]
+    if (isFocused) {
+      target.id = 'kiesis-focus-target'
+      focusTitle = group[0].title
+    }
     const noteTarget = targets[targets.length - 1]
     for (const annotation of group) {
       if (!annotationTargets.has(annotation.section)) annotationTargets.set(annotation.section, target)
@@ -95,11 +105,18 @@ function annotateDocument(container: HTMLElement, annotations: PassageAnnotation
       note.setAttribute('data-kiesis-annotation', annotation.title)
       note.setAttribute('data-kiesis-section', annotation.section)
       note.setAttribute('data-severity', annotation.severity.toLowerCase())
+      if (isFocused) note.setAttribute('data-kiesis-focus', 'true')
+      const head = container.ownerDocument.createElement('div')
+      head.className = 'kiesis-note-head'
+      const badge = container.ownerDocument.createElement('span')
+      badge.className = 'kiesis-note-badge'
+      badge.textContent = annotation.severity.toUpperCase()
       const heading = container.ownerDocument.createElement('strong')
       heading.textContent = annotation.title
+      head.append(badge, heading)
       const action = container.ownerDocument.createElement('p')
       action.textContent = annotation.action
-      note.append(heading, action)
+      note.append(head, action)
       noteTarget.after(note)
     }
   }
@@ -115,14 +132,14 @@ function annotateDocument(container: HTMLElement, annotations: PassageAnnotation
   }
   const navigableSections = sectionEntries.filter((section): section is typeof section & { target: HTMLElement } => !!section.target)
   navigableSections.forEach((section, index) => {
-    section.target.id = `kiesis-section-${index + 1}`
+    if (!section.target.id) section.target.id = `kiesis-section-${index + 1}`
     section.target.setAttribute('data-kiesis-section-target', 'true')
   })
-  return { unmatched: [...unmatched], sections: navigableSections }
+  return { unmatched: [...unmatched], sections: navigableSections, focusTitle }
 }
 
-export default function DocxView({ url, annotations, sections = [] }: {
-  url: string; annotations?: PassageAnnotation[]; sections?: DocumentSection[]
+export default function DocxView({ url, annotations, sections = [], focusLocator }: {
+  url: string; annotations?: PassageAnnotation[]; sections?: DocumentSection[]; focusLocator?: string
 }) {
   const reviewMarks = annotations || NO_PASSAGE_ANNOTATIONS
   const [pages, setPages] = useState('')
@@ -141,7 +158,7 @@ export default function DocxView({ url, annotations, sections = [] }: {
         className: 'kiesis-docx', useBase64URL: true, renderAltChunks: false,
         renderChanges: false, ignoreLastRenderedPageBreak: false,
       })
-      const annotated = annotateDocument(container, reviewMarks, sections)
+      const annotated = annotateDocument(container, reviewMarks, sections, focusLocator)
       for (const link of container.querySelectorAll('a[href]')) {
         if (!link.getAttribute('href')?.startsWith('#')) link.removeAttribute('href')
       }
@@ -175,11 +192,22 @@ export default function DocxView({ url, annotations, sections = [] }: {
         body .kiesis-docx-wrapper{padding:16px 12px;background:#e8ece9;display:block}
         body .kiesis-docx-wrapper>section{box-sizing:border-box;max-width:100%;margin:0 auto 12px;padding-inline:min(10vw,72pt)!important}
         body .kiesis-docx img,body .kiesis-docx table{max-width:100%}
-        body .kiesis-docx p.kiesis-annotated-paragraph{background:#fff0b8!important;outline:2px solid #785200;outline-offset:3px;border-radius:3px;padding:2px 4px}
-        body .kiesis-docx table.kiesis-annotated-table{outline:2px solid #785200;outline-offset:3px;background:#fff0b8}
-        body .kiesis-docx table.kiesis-annotated-table tr{background:#fff0b8!important}
-        body .kiesis-review-note{box-sizing:border-box;display:grid;gap:3px;margin:6px 0 12px;padding:7px 9px;border:1px solid #c9a04b;border-left:3px solid #785200;border-radius:4px;background:#fff9e8;color:#202522;font:11px/1.4 Lexend,system-ui,sans-serif;break-inside:avoid}
-        body .kiesis-review-note[data-severity="critical"]{border-left-color:#8a2927}
+        body .kiesis-docx p.kiesis-annotated-paragraph{background:#fff3c4!important;outline:2px solid #9a6700;outline-offset:3px;border-radius:4px;padding:3px 6px}
+        body .kiesis-docx p.kiesis-annotated-paragraph[data-severity="critical"]{background:#fde8e8!important;outline-color:#b42318}
+        body .kiesis-docx p.kiesis-annotated-paragraph[data-severity="major"]{background:#fef0db!important;outline-color:#b54708}
+        body .kiesis-docx table.kiesis-annotated-table{outline:2px solid #9a6700;outline-offset:3px;background:#fff3c4}
+        body .kiesis-docx table.kiesis-annotated-table[data-severity="critical"]{outline-color:#b42318;background:#fde8e8}
+        body .kiesis-docx table.kiesis-annotated-table tr{background:#fff3c4!important}
+        body .kiesis-docx [data-kiesis-focus="true"]{outline-width:3px!important;box-shadow:0 0 0 4px rgba(53,107,82,.25)}
+        body .kiesis-review-note{box-sizing:border-box;display:grid;gap:4px;margin:6px 0 14px;padding:8px 10px;border:1px solid #d4a74a;border-left:4px solid #9a6700;border-radius:5px;background:#fffaf0;color:#202522;font:11px/1.45 Lexend,system-ui,sans-serif;break-inside:avoid}
+        body .kiesis-review-note[data-severity="critical"]{border-color:#e5a5a0;border-left-color:#b42318;background:#fff5f5}
+        body .kiesis-review-note[data-severity="major"]{border-color:#e2b378;border-left-color:#b54708;background:#fff8ee}
+        body .kiesis-note-head{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+        body .kiesis-note-badge{display:inline-block;padding:1px 5px;border-radius:3px;font-size:9.5px;font-weight:700;letter-spacing:.03em;background:#785200;color:#fff}
+        body .kiesis-review-note[data-severity="critical"] .kiesis-note-badge{background:#b42318}
+        body .kiesis-review-note[data-severity="major"] .kiesis-note-badge{background:#b54708}
+        body .kiesis-focus-jump{display:block;margin-bottom:10px;padding:7px 9px;border-radius:6px;background:#356b52;color:#fff;font-weight:600;text-decoration:none;text-align:center}
+        body .kiesis-focus-jump:hover{background:#285440}
         body .kiesis-review-note p{margin:0}
         @media (max-width:720px){
           .kiesis-document-layout{grid-template-columns:minmax(0,1fr);gap:8px;padding:6px}
@@ -197,13 +225,20 @@ export default function DocxView({ url, annotations, sections = [] }: {
         const nav = frameDocument.createElement('nav')
         nav.className = 'kiesis-section-nav'
         nav.setAttribute('aria-label', 'Manuscript sections')
+        if (annotated.focusTitle) {
+          const jump = frameDocument.createElement('a')
+          jump.className = 'kiesis-focus-jump'
+          jump.href = '#kiesis-focus-target'
+          jump.textContent = 'Jump to cited box: ' + annotated.focusTitle
+          nav.append(jump)
+        }
         const title = frameDocument.createElement('h2')
         title.textContent = 'Sections'
         const list = frameDocument.createElement('ul')
         for (const [index, section] of annotated.sections.entries()) {
           const item = frameDocument.createElement('li')
           const link = frameDocument.createElement('a')
-          link.href = `#kiesis-section-${index + 1}`
+          link.href = `#${section.target.id || `kiesis-section-${index + 1}`}`
           link.setAttribute('data-kiesis-section-link', 'true')
           const name = frameDocument.createElement('span')
           name.className = 'kiesis-section-name'
@@ -228,7 +263,7 @@ export default function DocxView({ url, annotations, sections = [] }: {
     }
     void load().catch(() => { if (!controller.signal.aborted) setFailed(true) })
     return () => controller.abort()
-  }, [url, reviewMarks, sections])
+  }, [url, reviewMarks, sections, focusLocator])
   if (failed) return <Notice tone="warn">Word preview is unavailable. Use Find text or download the original to read it.</Notice>
   return <div className="stack">
     {unmatched.length > 0 && <Notice tone="warn">{unmatched.length} annotation{unmatched.length === 1 ? '' : 's'} could not be matched exactly ({unmatched.join(', ')}). Review them in the Annotations tab; the original document is unchanged.</Notice>}

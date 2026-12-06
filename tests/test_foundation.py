@@ -59,6 +59,7 @@ def test_ai_answer_includes_references_and_guided_actions(tmp_path, monkeypatch)
     assert response.status_code == 200
     body = response.json()
     assert body["sources"], "AI answers should include clickable project references"
+    assert any(src["title"] == "eto muna.docx" and src["locator"].startswith(("p:", "t:")) for src in body["sources"])
     assert body["actions"], "AI answers should include guided action buttons"
     assert any(action.get("page") == "Dataset" for action in body["actions"])
     assert any(action.get("page") == "Roadmap" for action in body["actions"])

@@ -395,6 +395,46 @@ def create_app(directory=None, workspace=ROOT, analyze=None):
         else:
             with store.open() as connection:
                 retrieved = jobs.search(connection, question)
+                active_files = {row["id"]: row for row in store.files(connection, active=True)}
+            manuscript_id = data["snapshot"].get("manuscript")
+            manuscript_file = source(manuscript_id) if manuscript_id else None
+            manuscript_passages = {p["id"]: p for p in (manuscript_file or {}).get("extraction", {}).get("passages", [])}
+            role_rank = {"manuscript": 0, "dataset": 1, "laboratory evidence": 1, "field evidence": 1,
+                         "literature": 2, "historical audit": 3}
+            retrieved.sort(key=lambda item: (
+                0 if item.get("file") == manuscript_id else 1,
+                role_rank.get((active_files.get(item.get("file")) or {}).get("role", ""), 2),
+            ))
+            for item in retrieved:
+                role = (active_files.get(item.get("file")) or {}).get("role")
+                if role == "historical audit" and "(historical alignment scan)" not in (item.get("title") or ""):
+                    item["title"] = f"{item.get('title') or 'Alignment scan'} (historical alignment scan)"
+            if manuscript_id and manuscript_passages and data["snapshot"].get("issues"):
+                existing = {(item.get("file"), item.get("locator")) for item in retrieved}
+                manuscript_refs = []
+                for finding in data["snapshot"]["issues"]:
+                    if finding.get("status") == "resolved" or not finding["id"].startswith("MAN-"):
+                        continue
+                    for ref in finding.get("evidence", []):
+                        if ref["file"] == manuscript_id and ref["locator"] in manuscript_passages and (ref["file"], ref["locator"]) not in existing:
+                            passage = manuscript_passages[ref["locator"]]
+                            manuscript_refs.append({
+                                "file": manuscript_id, "locator": ref["locator"],
+                                "title": manuscript_file["name"],
+                                "section": f"{passage['section']} · {finding['title']}",
+                                "text": passage["text"][:420] + (" …" if len(passage["text"]) > 420 else ""),
+                            })
+                            existing.add((ref["file"], ref["locator"]))
+                            break
+                    if len(manuscript_refs) >= 4:
+                        break
+                if manuscript_refs:
+                    asks_lacking = bool(re.search(
+                        r"\b(lack|missing|wrong|error|issue|fix|next|manuscript|thesis|revise|weak|gap|problem|audit|improve|conflict|align)\b",
+                        question, re.I,
+                    ))
+                    if asks_lacking or not any(item.get("file") == manuscript_id for item in retrieved[:2]):
+                        retrieved = (manuscript_refs + retrieved)[:8]
         if request.attachment and not screen_question:
             file = source(request.attachment)
             if file["role"] == "dataset" and not file["active"]:
@@ -428,7 +468,11 @@ def create_app(directory=None, workspace=ROOT, analyze=None):
                                                       request.context, bool(request.attachment),
                                                       workspace_summary(data["snapshot"]))
                 if not sources and retrieved:
-                    sources = retrieved[:3]
+                    sources = retrieved[:4]
+                elif manuscript_id and not any(item.get("file") == manuscript_id for item in sources):
+                    manuscript_hits = [item for item in retrieved if item.get("file") == manuscript_id][:2]
+                    if manuscript_hits:
+                        sources = manuscript_hits + sources[:3]
                 if not task:
                     _, _, task = local_answer(question, data["snapshot"], retrieved, request.context)
             except ValueError as exc:

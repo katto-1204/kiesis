@@ -5,7 +5,7 @@ import { ArrowRight, BookOpen, ChartNoAxesCombined, ChevronRight, CircleHelp, Da
 import { api, post, type AuditJob, type Evidence, type ResearchProfile, type SourceFile, type State } from './api'
 import { EvidenceDialog, EvidenceLinks, Heading, LoadingState, Modal, Notice, Panel, Tag } from './ui'
 import type { Snapshot } from './domain'
-import { Dataset, Manuscript, Overview } from './research'
+import { buildPreviewAnnotations, Dataset, Manuscript, Overview } from './research'
 import { Statistics } from './statistics'
 import { Ask, AssistantLauncher, Roadmap } from './guidance'
 import { Workspace } from './management'
@@ -268,7 +268,9 @@ export function App() {
     </div>
     {researcher && uploadRole !== null && <UploadDialog profile={researcher} preset={uploadRole} onClose={() => setUploadRole(null)} startJob={startJob} />}
     {search && <SearchDialog close={() => setSearch(false)} open={setEvidence} />}
-    {evidence && <EvidenceDialog item={evidence} onClose={() => setEvidence(null)} />}
+    {evidence && <EvidenceDialog item={evidence} onClose={() => setEvidence(null)}
+      annotationsFor={file => file.id === state.data?.snapshot.manuscript ? buildPreviewAnnotations(file, state.data?.snapshot) : []}
+      onOpenManuscript={() => go('Manuscript')} />}
     {help && <HelpDialog page={page} ready={!!state.data?.audit} loading={booting} onClose={() => setHelp(false)} onTour={startTour} onAsk={askForHelp} />}
     {tour && <GuidedTour index={tour.index} ready={!!state.data?.audit} loading={booting} onExit={closeTour} onStep={index => {
       setTour({ ...tour, index }); go(TOUR_STEPS[index].page, true)

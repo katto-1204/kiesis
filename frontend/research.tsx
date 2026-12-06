@@ -509,6 +509,17 @@ function manuscriptAnnotations(source: ExtractedSource, issues: Issue[], citatio
     })).sort((left, right) => (order.get(left.passage.id) ?? 0) - (order.get(right.passage.id) ?? 0))
 }
 
+export function buildPreviewAnnotations(source: ExtractedSource, snapshot?: Snapshot): PassageAnnotation[] {
+  if (!snapshot) return []
+  const issues = (snapshot.issues || []).filter(item => item.id.startsWith('MAN-'))
+  const citations = snapshot.literature?.citations || []
+  return manuscriptAnnotations(source, issues, citations).map(({ issue, evidence, passage, detail }) => ({
+    locator: evidence.locator, text: passage.text, section: passage.section, rows: passage.rows,
+    title: detail?.title || issue.title,
+    severity: issue.severity, action: detail?.action || issue.action,
+  }))
+}
+
 function ManuscriptMarkup({ issues, annotations, stale, scan, open, inspect }: {
   issues: Issue[]
   annotations: ManuscriptAnnotation[]

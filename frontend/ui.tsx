@@ -116,7 +116,7 @@ export function SourceView({ source, locator, annotations }: {
   const pdf = /\.pdf$/i.test(source.name)
   const word = /\.docx$/i.test(source.name)
   const [page, setPage] = useState(hit?.page || 1)
-  const [mode, setMode] = useState<'Document' | 'Find text'>(() => word && hit ? 'Find text' : 'Document')
+  const [mode, setMode] = useState<'Document' | 'Find text'>(() => word && hit && !reviewMarks.length ? 'Find text' : 'Document')
   const query = filter.trim().toLowerCase()
   const visible = passages.filter(passage => (!section || passage.section === section)
     && (!pdf || query || passage.page === page)
@@ -156,7 +156,7 @@ export function SourceView({ source, locator, annotations }: {
       <Suspense fallback={<LoadingState label="Opening PDF…" compact />}><PdfView url={original} page={page} zoom={zoom} /></Suspense>
     </>}
     {word && !textMode && <Suspense fallback={<LoadingState label="Opening Word document…" compact />}>
-      <DocxView url={original} annotations={reviewMarks}
+      <DocxView url={original} annotations={reviewMarks} focusLocator={locator}
         sections={reviewMarks.length ? passages.filter(passage => passage.kind === 'heading')
           .map(passage => ({ locator: passage.id, title: passage.text })) : []} />
     </Suspense>}
@@ -189,11 +189,20 @@ export function SourceView({ source, locator, annotations }: {
   </div>
 }
 
-export function EvidenceDialog({ item, onClose }: { item: Evidence; onClose: () => void }) {
+export function EvidenceDialog({ item, onClose, annotationsFor, onOpenManuscript }: {
+  item: Evidence; onClose: () => void
+  annotationsFor?: (source: ExtractedSource) => PassageAnnotation[]
+  onOpenManuscript?: () => void
+}) {
   const query = useQuery({ queryKey: ['file', item.file], queryFn: () => api<ExtractedSource>('/files/' + item.file) })
+  const annotations = query.data && annotationsFor ? annotationsFor(query.data) : undefined
   return <Modal title={query.data?.name || 'Source evidence'} onClose={onClose} wide>
     {query.isPending && <LoadingState label="Opening source…" detail="Looking up the original file and cited location." />}
     {query.isError && <Notice tone="danger">{query.error.message}</Notice>}
-    {query.data && <SourceView key={item.file + item.locator} source={query.data} locator={item.locator} />}
+    {annotations && annotations.length > 0 && onOpenManuscript && <div className="actions">
+      <Tag text={annotations.length + ' labeled bounding boxes in manuscript'} tone="warn" />
+      <button type="button" className="btn" onClick={() => { onClose(); onOpenManuscript() }}>Open full Manuscript view</button>
+    </div>}
+    {query.data && <SourceView key={item.file + item.locator} source={query.data} locator={item.locator} annotations={annotations} />}
   </Modal>
 }
